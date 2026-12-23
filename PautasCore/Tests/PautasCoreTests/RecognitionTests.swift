@@ -423,4 +423,16 @@ struct Hand {
             accuracy("semibreve pontuada ×\(k)", "B4:1.", big(k, 4, 4, open: true, stem: false, dot: true))
         }
     }
+
+    @Test func quarterInOneStroke() {
+        let r = write(empty()) { h in
+            let spiral = (0..<40).map { i in
+                let a = Double(i) * 0.63
+                let k = 0.15 + 0.4 * Double(i) / 40
+                return (k * 1.2 * cos(a), k * 0.8 * sin(a))
+            }
+            h.strokes = [InkStroke((spiral + (0..<20).map { (0.6, -Double($0) * 0.18) }).map { CGPoint(x: 3 + $0.0, y: 2 + $0.1) })]
+        }
+        #expect(describe(r.score, 0) == "B4:4", "\(r.symbols)")
+    }
 }

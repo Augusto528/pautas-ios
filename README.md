@@ -6,7 +6,7 @@ Requer iPadOS 18 ou mais novo.
 
 ## Instalar pelo Windows, sem Mac
 
-O arquivo `Pautas.ipa` fica na página de [Releases](https://github.com/Augusto528/pautas-ios/releases/latest). Ele não é assinado, porque isso exige uma conta paga da Apple. O programa Sideloadly assina com o seu Apple ID na hora de instalar.
+O arquivo `Pautas.ipa` fica na página de [Releases](https://github.com/Augusto528/pautas-ios/releases). Ele não é assinado, porque isso exige uma conta paga da Apple. O programa Sideloadly assina com o seu Apple ID na hora de instalar.
 
 1. No PC, instale as versões **web** do [iTunes](https://www.apple.com/itunes/download/win64) e do iCloud. O link do iCloud está na página do Sideloadly. Se já tiver as versões da Microsoft Store, desinstale antes.
 2. Baixe o [Sideloadly](https://sideloadly.io) somente do site oficial e instale.
