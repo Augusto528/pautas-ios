@@ -20,3 +20,67 @@ jobs:
       - uses: actions/checkout@v5
       - run: swift --version && swift test -c release -Xswiftc -enable-testing
         working-directory: PautasCore
+
+  app:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DESTINO: platform=iOS Simulator,name=iPad de teste
+    steps:
+      - uses: actions/checkout@v5
+      - name: Escolher Xcode e criar o iPad
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"
+          xcodebuild -version
+          TIPO=$(xcrun simctl list devicetypes | grep -E 'iPad Pro.*13-inch' | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          SISTEMA=$(xcrun simctl list runtimes | grep -E '^iOS' | tail -1 | sed -E 's/.* - (com.*)$/\1/')
+          echo "$TIPO $SISTEMA"
+          xcrun simctl create "iPad de teste" "$TIPO" "$SISTEMA"
+          xcrun simctl boot "iPad de teste"
+      - name: Compilar
+        working-directory: App
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 || {
+            grep -E "error:|fatal" /tmp/build.log | sort -u | head -80; tail -20 /tmp/build.log; exit 1; }
+          grep -E "warning:.*swift|\.swift.*warning:" /tmp/build.log | sort -u | head -40 || true
+      - name: Testar
+        working-directory: App
+        run: |
+          xcodebuild test-without-building -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult > /tmp/test.log 2>&1; S=$?
+          grep -E "✘|✔|error:|Test Case|TEST" /tmp/test.log | tail -80
+          exit $S
+      - name: Capturas
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/capturas || exit 0
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: capturas
+          path: /tmp/capturas
+          if-no-files-found: ignore
+
+  instalavel:
+    runs-on: macos-15
+    timeout-minutes: 40
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [nucleo, app]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      # Sem conta paga da Apple não há como assinar aqui. Quem instala assina com o próprio Apple ID.
+      - name: Gerar o .ipa sem assinatura
+        working-directory: App
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"
+          xcodebuild build -scheme Pautas -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="${GITHUB_REF_NAME#v}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" -quiet
+          mkdir -p /tmp/ipa/Payload
+          cp -R /tmp/dd/Build/Products/Release-iphoneos/Pautas.app /tmp/ipa/Payload/
+          cd /tmp/ipa && zip -qry Pautas.ipa Payload && ls -lh Pautas.ipa
+      - run: gh release create "$GITHUB_REF_NAME" /tmp/ipa/Pautas.ipa --title "Pautas ${GITHUB_REF_NAME#v}" --notes "Instale no iPad seguindo o passo a passo do README."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

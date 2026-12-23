@@ -1,0 +1,391 @@
+import PautasCore
+import SwiftUI
+
+struct EditorView: View {
+    @State var editor: Editor
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("dedoEscreve") private var fingerDraws = false
+    @AppStorage("esperaDaEscrita") private var delay = 0.8
+    @State private var sheet: SheetKind?
+    @State private var export: ExportItem?
+    @State private var exporting = false
+    @State private var textField: TextKind?
+    @State private var text = ""
+
+    enum SheetKind: String, Identifiable {
+        case parts, measure, info, versions, handwriting
+        var id: String { rawValue }
+    }
+    enum TextKind: String, Identifiable {
+        case text = "Texto acima da pauta"
+        case expression = "Expressão abaixo da pauta"
+        case version = "Nome da versão"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        NavigationStack {
+            CanvasHost(editor: editor, fingerDraws: fingerDraws, delay: delay)
+                .ignoresSafeArea(edges: .horizontal)
+                .overlay(alignment: .leading) { ToolRail(editor: editor).padding(.leading, 12) }
+                .overlay(alignment: .top) { InkHelp(editor: editor).padding(.top, 10) }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    NotationBar(editor: editor) { kind in
+                        let e = editor.selectedEvents.first
+                        text = (kind == .text ? e?.text : e?.expression) ?? ""
+                        textField = kind
+                    }
+                }
+                .navigationTitle(editor.score.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbar }
+        }
+        .background { shortcuts }
+        .sheet(item: $sheet) { kind in
+            switch kind {
+            case .parts: PartsView(editor: editor)
+            case .measure: MeasureView(editor: editor)
+            case .info: InfoView(editor: editor)
+            case .versions: VersionsView(editor: editor)
+            case .handwriting: HandwritingView(fingerDraws: $fingerDraws, delay: $delay)
+            }
+        }
+        .sheet(item: $export) { ShareSheet(items: $0.urls) }
+        .alert(textField?.rawValue ?? "", isPresented: .init(get: { textField != nil }, set: { if !$0 { textField = nil } }), presenting: textField) { kind in
+            TextField("Texto", text: $text)
+            Button("OK") {
+                switch kind {
+                case .text: editor.setText(text, expression: false)
+                case .expression: editor.setText(text, expression: true)
+                case .version:
+                    do { try editor.store.saveVersion(editor.score, label: text) } catch { editor.message = error.localizedDescription }
+                }
+            }
+            Button("Cancelar", role: .cancel) {}
+        }
+        .alert("Pautas", isPresented: .init(get: { editor.message != nil }, set: { if !$0 { editor.message = nil } })) {} message: { Text(editor.message ?? "") }
+        .overlay { if exporting { ProgressView("Gerando áudio").padding(28).background(.regularMaterial, in: .rect(cornerRadius: 14)) } }
+        // Sair do app a qualquer momento não pode perder trabalho.
+        .onChange(of: phase) { if phase != .active { editor.saveNow() } }
+        .interactiveDismissDisabled()
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Biblioteca", systemImage: "chevron.left") {
+                editor.close()
+                NotificationCenter.default.post(name: .libraryChanged, object: nil)
+                dismiss()
+            }
+            Button("Desfazer", systemImage: "arrow.uturn.backward", action: editor.undo).disabled(!editor.canUndo)
+            Button("Refazer", systemImage: "arrow.uturn.forward", action: editor.redo).disabled(!editor.canRedo)
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            PlayControls(editor: editor)
+            Menu("Partes visíveis", systemImage: "rectangle.stack") {
+                Picker("Partes visíveis", selection: .init(get: { editor.visibleParts }, set: { editor.visibleParts = $0 })) {
+                    Text("Grade completa").tag([Int]?.none)
+                    ForEach(editor.score.parts.indices, id: \.self) { i in Text(editor.score.parts[i].name).tag([Int]?.some([i])) }
+                }
+            }
+            Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }
+            Button("Compasso", systemImage: "ruler") { sheet = .measure }
+            Menu("Mais", systemImage: "ellipsis.circle") {
+                Section("Exportar") {
+                    Button("PDF", systemImage: "doc.richtext") { exportPDF([editor.visibleParts]) }
+                    if editor.score.parts.count > 1 {
+                        Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.indices.map { [$0] }) }
+                    }
+                    Button("MusicXML", systemImage: "music.note.list") { exportData(MusicXML.export(editor.score), "musicxml") }
+                    Button("MIDI", systemImage: "pianokeys") { exportData(MIDIFile.export(editor.score), "mid") }
+                    Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
+                }
+                Section {
+                    Button("Título e página", systemImage: "doc.text") { sheet = .info }
+                    Button("Salvar versão", systemImage: "clock.badge.checkmark") {
+                        text = ""
+                        textField = .version
+                    }
+                    Button("Versões", systemImage: "clock.arrow.circlepath") { sheet = .versions }
+                    Button("Escrita à mão", systemImage: "scribble.variable") { sheet = .handwriting }
+                }
+            }
+        }
+    }
+
+    /// Atalhos de teclado, sem ocupar a tela.
+    private var shortcuts: some View {
+        ZStack {
+            Button("Desfazer", action: editor.undo).keyboardShortcut("z")
+            Button("Refazer", action: editor.redo).keyboardShortcut("z", modifiers: [.command, .shift])
+            Button("Copiar", action: editor.copy).keyboardShortcut("c")
+            Button("Recortar", action: editor.cut).keyboardShortcut("x")
+            Button("Colar", action: editor.paste).keyboardShortcut("v")
+            Button("Selecionar tudo", action: editor.selectAll).keyboardShortcut("a")
+            Button("Apagar", action: editor.deleteSelection).keyboardShortcut(.delete, modifiers: [])
+            Button("Tocar", action: editor.togglePlay).keyboardShortcut(.space, modifiers: [])
+            Button("Subir") { editor.move(steps: 1) }.keyboardShortcut(.upArrow, modifiers: [])
+            Button("Descer") { editor.move(steps: -1) }.keyboardShortcut(.downArrow, modifiers: [])
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Exportação
+
+    private func file(_ name: String, _ ext: String) -> URL {
+        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return URL.temporaryDirectory.appending(path: safe.isEmpty ? "Partitura" : safe).appendingPathExtension(ext)
+    }
+
+    private func exportData(_ data: Data, _ ext: String) {
+        do {
+            let url = file(editor.score.title, ext)
+            try data.write(to: url)
+            export = ExportItem(urls: [url])
+        } catch { editor.message = error.localizedDescription }
+    }
+
+    private func exportPDF(_ sets: [[Int]?]) {
+        do {
+            export = ExportItem(
+                urls: try sets.map { parts in
+                    let suffix = parts.map { " - " + editor.score.parts[$0[0]].name } ?? ""
+                    let url = file(editor.score.title + suffix, "pdf")
+                    try ScoreRenderer.pdf(editor.score, parts: parts).write(to: url)
+                    return url
+                })
+        } catch { editor.message = error.localizedDescription }
+    }
+
+    private func exportAudio() {
+        let score = editor.score
+        let url = file(score.title, "wav")
+        editor.player.stop()
+        exporting = true
+        Task {
+            do {
+                try await Task.detached { try AudioExport.wav(score, to: url) }.value
+                export = ExportItem(urls: [url])
+            } catch { editor.message = "Não foi possível gerar o áudio: \(error.localizedDescription)" }
+            exporting = false
+        }
+    }
+}
+
+struct ExportItem: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [URL]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ c: UIActivityViewController, context: Context) {}
+}
+
+/// Isolada para que o cursor de reprodução não redesenhe as barras.
+private struct CanvasHost: View {
+    let editor: Editor
+    let fingerDraws: Bool
+    let delay: Double
+
+    var body: some View {
+        ScoreCanvas(
+            editor: editor, revision: editor.revision, selection: editor.selection, selectedStep: editor.selectedStep, tool: editor.tool, ink: editor.pendingInk,
+            cursor: editor.cursor,
+            playhead: editor.player.isPlaying ? editor.player.position.map { .init(measure: $0.measure, tick: $0.tick) } : nil, fingerDraws: fingerDraws,
+            delay: delay)
+    }
+}
+
+private struct PlayControls: View {
+    let editor: Editor
+
+    var body: some View {
+        let player = editor.player
+        Button("Voltar ao início", systemImage: "backward.end.fill", action: player.rewind)
+        Button(player.isPlaying ? "Pausar" : "Tocar", systemImage: player.isPlaying ? "pause.fill" : "play.fill", action: editor.togglePlay)
+        Menu("Reprodução", systemImage: "metronome") {
+            Button("Tocar do cursor", systemImage: "play.square", action: editor.playFromCursor)
+            Toggle("Metrônomo", isOn: .init(get: { player.metronome }, set: { player.metronome = $0 }))
+            Picker("Velocidade", selection: .init(get: { player.rate }, set: { player.rate = $0 })) {
+                ForEach([0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5], id: \.self) { Text($0, format: .percent).tag($0) }
+            }
+            .pickerStyle(.menu)
+        }
+    }
+}
+
+private struct ToolRail: View {
+    @Bindable var editor: Editor
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(Tool.allCases, id: \.self) { tool in
+                Button { editor.tool = tool } label: {
+                    Image(systemName: tool.icon).font(.title2).frame(width: 46, height: 46)
+                        .foregroundStyle(editor.tool == tool ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                        .background(editor.tool == tool ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 10))
+                }
+                .accessibilityLabel(tool.name)
+                .accessibilityAddTraits(editor.tool == tool ? .isSelected : [])
+            }
+            Divider().frame(width: 34)
+            Button { editor.voice = 1 - editor.voice } label: {
+                VStack(spacing: 0) {
+                    Text("\(editor.voice + 1)").font(.title3.weight(.semibold))
+                    Text("voz").font(.caption2)
+                }
+                .frame(width: 46, height: 46)
+            }
+            .accessibilityLabel("Voz \(editor.voice + 1)")
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
+    }
+}
+
+/// Aparece quando algum traço não foi entendido.
+private struct InkHelp: View {
+    let editor: Editor
+
+    var body: some View {
+        if let page = editor.pendingInk.keys.min() {
+            HStack(spacing: 14) {
+                Text("Não reconheci este traço").font(.callout)
+                Menu("O que é?") {
+                    ForEach(InkSymbol.teachable, id: \.self) { s in Button(s.name) { editor.teach(s, page: page) } }
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Descartar", action: editor.discardInk)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: .capsule)
+            .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
+        }
+    }
+}
+
+/// Símbolo da fonte musical como rótulo de botão.
+struct GlyphLabel: View {
+    let glyph: Glyph
+    var size: CGFloat = 26
+
+    var body: some View {
+        // As alturas da fonte musical são enormes, então o quadro é fixo.
+        Text(glyph.string).font(.custom("Bravura", fixedSize: size)).fixedSize().frame(width: 36, height: 42)
+    }
+}
+
+private struct NotationBar: View {
+    let editor: Editor
+    let editText: (EditorView.TextKind) -> Void
+
+    private static let values: [(NoteValue, Glyph, String)] = [
+        (.whole, .metWhole, "Semibreve"), (.half, .metHalf, "Mínima"), (.quarter, .metQuarter, "Semínima"), (.eighth, .met8th, "Colcheia"),
+        (.sixteenth, .met16th, "Semicolcheia"),
+    ]
+    private static let marks: [(Mark, Glyph, String)] = [
+        (.staccato, .staccato, "Staccato"), (.tenuto, .tenuto, "Tenuto"), (.accent, .accentAbove, "Acento"), (.marcato, .marcatoAbove, "Marcato"),
+        (.fermata, .fermataAbove, "Fermata"), (.trill, .trill, "Trinado"), (.mordent, .mordent, "Mordente"), (.turn, .turn, "Grupeto"),
+        (.staccatissimo, .staccatissimoAbove, "Staccatissimo"), (.upBow, .upBow, "Arco para cima"), (.downBow, .downBow, "Arco para baixo"),
+    ]
+
+    var body: some View {
+        let events = editor.selectedEvents
+        let active = !events.isEmpty
+        if active || editor.tool == .insert {
+            let duration = events.first?.duration ?? editor.insertDuration
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(Self.values, id: \.0) { value, glyph, name in
+                        button(name, on: duration.value == value) { editor.setDuration(value) } label: { GlyphLabel(glyph: glyph) }
+                    }
+                    Menu {
+                        Button("Fusa") { editor.setDuration(.thirtySecond) }
+                        Button("Semifusa") { editor.setDuration(.sixtyFourth) }
+                    } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
+                    .accessibilityLabel("Figuras menores")
+                    button("Ponto de aumento", on: duration.dots > 0) { editor.toggleDot() } label: {
+                        Text(duration.dots == 2 ? "••" : "•").font(.title2).frame(width: 34, height: 42)
+                    }
+                    if !active {
+                        button("Pausa", on: editor.insertRest) { editor.insertRest.toggle() } label: { GlyphLabel(glyph: .restQuarter) }
+                    }
+                    if active {
+                        separator
+                        ForEach([(-1, Glyph.flat, "Bemol"), (0, .natural, "Bequadro"), (1, .sharp, "Sustenido")], id: \.0) { alter, glyph, name in
+                            button(name, on: events.first?.notes.first?.pitch.alter == alter) { editor.setAccidental(alter) } label: { GlyphLabel(glyph: glyph) }
+                        }
+                        Menu {
+                            Button("Dobrado bemol") { editor.setAccidental(-2) }
+                            Button("Dobrado sustenido") { editor.setAccidental(2) }
+                            Divider()
+                            Button("Meio tom acima") { editor.transpose(1) }
+                            Button("Meio tom abaixo") { editor.transpose(-1) }
+                            Button("Oitava acima") { editor.transpose(12) }
+                            Button("Oitava abaixo") { editor.transpose(-12) }
+                        } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 36, height: 42) }
+                        .accessibilityLabel("Transpor")
+                        separator
+                        ForEach(Self.marks.prefix(5), id: \.0) { mark, glyph, name in
+                            button(name, on: events.first?.marks?.contains(mark) == true) { editor.toggle(mark) } label: { GlyphLabel(glyph: glyph) }
+                        }
+                        Menu {
+                            ForEach(Self.marks.dropFirst(5), id: \.0) { mark, _, name in Button(name) { editor.toggle(mark) } }
+                        } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
+                        .accessibilityLabel("Mais articulações e ornamentos")
+                        separator
+                        Menu {
+                            ForEach(Dynamic.allCases, id: \.self) { d in Button(d.rawValue) { editor.setDynamic(d) } }
+                            Button("Sem dinâmica", role: .destructive) { editor.setDynamic(nil) }
+                        } label: { GlyphLabel(glyph: .dynF) }
+                        .accessibilityLabel("Dinâmica")
+                        Menu("Linhas") {
+                            Button("Ligadura de valor", action: editor.toggleTie)
+                            Button("Ligadura de expressão", action: editor.toggleSlur)
+                            Button("Crescendo") { editor.toggleHairpin(true) }
+                            Button("Diminuendo") { editor.toggleHairpin(false) }
+                        }
+                        .frame(height: 42)
+                        .padding(.horizontal, 6)
+                        Menu("Quiáltera") { ForEach(2...9, id: \.self) { n in Button("\(n)") { editor.tuplet(n) } } }.frame(height: 42).padding(.horizontal, 6)
+                        Menu("Texto") {
+                            Button("Texto acima") { editText(.text) }
+                            Button("Expressão abaixo") { editText(.expression) }
+                        }
+                        .frame(height: 42)
+                        .padding(.horizontal, 6)
+                        separator
+                        icon("Copiar", "doc.on.doc", editor.copy)
+                        icon("Recortar", "scissors", editor.cut)
+                        icon("Apagar", "trash", editor.deleteSelection)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .background(.bar)
+        }
+    }
+
+    private var separator: some View { Divider().frame(height: 28).padding(.horizontal, 6) }
+
+    private func icon(_ name: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        button(name, on: false, action: action) { Image(systemName: symbol).frame(width: 40, height: 42) }
+    }
+
+    private func button(_ name: String, on: Bool, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action, label: label)
+            .buttonStyle(.plain)
+            .background(on ? AnyShapeStyle(.tint.opacity(0.2)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 8))
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}

@@ -1,0 +1,451 @@
+import Observation
+import PautasCore
+import SwiftUI
+
+enum Tool: String, CaseIterable {
+    case pen, select, insert, erase
+
+    var name: String {
+        switch self {
+        case .pen: "Escrever"
+        case .select: "Selecionar"
+        case .insert: "Inserir nota"
+        case .erase: "Apagar"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .pen: "pencil.tip"
+        case .select: "lasso"
+        case .insert: "plus.square"
+        case .erase: "eraser"
+        }
+    }
+}
+
+/// Exemplos da caligrafia do usuário, comuns a todos os projetos.
+@MainActor @Observable
+final class Handwriting {
+    static let shared = Handwriting()
+    private(set) var samples: [InkTemplate]
+    @ObservationIgnored private let url = URL.applicationSupportDirectory.appending(path: "caligrafia.json")
+
+    private init() {
+        samples = (try? JSONDecoder().decode([InkTemplate].self, from: Data(contentsOf: url))) ?? []
+    }
+
+    func add(_ sample: InkTemplate) {
+        samples.append(sample)
+        save()
+    }
+
+    func remove(_ symbol: InkSymbol) {
+        samples.removeAll { $0.symbol == symbol }
+        save()
+    }
+
+    private func save() {
+        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(samples).write(to: url, options: .atomic)
+    }
+}
+
+/// Estado de uma partitura aberta. Toda mudança passa por `edit`, que cuida de desfazer, diagramar e salvar.
+@MainActor @Observable
+final class Editor {
+    private(set) var score: Score
+    private(set) var layout: ScoreLayout
+    /// Muda a cada diagramação, para a tela saber quando redesenhar.
+    private(set) var revision = 0
+    private(set) var url: URL
+    let store: ProjectStore
+    let player = Player()
+
+    var tool: Tool = .pen {
+        didSet { if tool != .erase { previousTool = tool } }
+    }
+    @ObservationIgnored private var previousTool: Tool = .pen
+    var voice = 0
+    /// Partes visíveis. Nulo = grade completa.
+    var visibleParts: [Int]? { didSet { relayout() } }
+
+    private(set) var selection: Set<UUID> = []
+    /// Altura escolhida dentro de um acorde.
+    private(set) var selectedStep: Int?
+    /// Lugar tocado por último: destino de colar, tocar e das ferramentas de compasso.
+    private(set) var cursor = Cursor()
+
+    var insertDuration = Duration(.quarter)
+    var insertRest = false
+
+    /// Traços ainda sem significado, por página.
+    private(set) var pendingInk: [Int: [InkStroke]] = [:]
+    /// Exibido quando algo dá errado ou precisa de atenção.
+    var message: String?
+
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+    @ObservationIgnored private var undoStack: [Score] = []
+    @ObservationIgnored private var redoStack: [Score] = []
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var dragOrigin: Score?
+
+    struct Cursor: Equatable {
+        var part = 0
+        var staff = 0
+        var measure = 0
+        var tick = 0
+    }
+
+    init(url: URL, store: ProjectStore) throws {
+        let score = try store.load(url)
+        self.url = url
+        self.store = store
+        self.score = score
+        layout = ScoreLayout(score)
+    }
+
+    // MARK: Edição
+
+    func edit(_ change: (inout Score) -> Void) {
+        var new = score
+        change(&new)
+        apply(new)
+    }
+
+    private func apply(_ new: Score) {
+        guard new != score else { return }
+        // Cópias compartilham memória até serem alteradas, então guardar estados inteiros é barato.
+        undoStack.append(score)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        redoStack = []
+        replace(new)
+    }
+
+    private func replace(_ new: Score) {
+        score = new
+        if let v = visibleParts, v.contains(where: { $0 >= new.parts.count }) { visibleParts = nil } else { relayout() }
+        cursor.part = min(cursor.part, max(0, new.parts.count - 1))
+        if new.parts.indices.contains(cursor.part) { cursor.staff = min(cursor.staff, new.parts[cursor.part].staves.count - 1) }
+        cursor.measure = min(cursor.measure, new.measures.count - 1)
+        selection = selection.filter { layout.event($0) != nil }
+        if selection.isEmpty { selectedStep = nil }
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+        player.updateMix(new)
+        scheduleSave()
+    }
+
+    // shortcut: diagrama tudo a cada edição; se passar de ~50 ms em obras grandes, refazer só os sistemas alterados.
+    private func relayout() {
+        layout = ScoreLayout(score, parts: visibleParts)
+        revision += 1
+    }
+
+    func undo() {
+        guard let last = undoStack.popLast() else { return }
+        redoStack.append(score)
+        replace(last)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(score)
+        replace(next)
+    }
+
+    // MARK: Gravação
+
+    private func scheduleSave() {
+        dirty = true
+        saveTask?.cancel()
+        saveTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { saveNow() }
+        }
+    }
+
+    func saveNow() {
+        guard dirty else { return }
+        do {
+            try store.save(score, to: url)
+            dirty = false
+        } catch {
+            message = "Não foi possível salvar: \(error.localizedDescription)"
+        }
+    }
+
+    func close() {
+        player.stop()
+        saveNow()
+    }
+
+    func restore(_ version: ProjectStore.Version) {
+        do {
+            var old = try store.load(version.url)
+            old.id = score.id
+            apply(old)
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    // MARK: Escrita à mão
+
+    func write(_ strokes: [InkStroke], page: Int) {
+        let all = (pendingInk[page] ?? []) + strokes
+        let result = InkInterpreter(handwriting: Handwriting.shared.samples).interpret(all, score: score, layout: layout, page: page, voice: voice)
+        pendingInk[page] = result.leftover.isEmpty ? nil : result.leftover
+        apply(result.score)
+    }
+
+    func discardInk() { pendingInk = [:] }
+
+    /// Ensina que os traços pendentes de uma página formam um símbolo e tenta de novo.
+    func teach(_ symbol: InkSymbol, page: Int) {
+        guard let ink = pendingInk[page] else { return }
+        let space = layout.space
+        Handwriting.shared.add(InkTemplate(symbol, ink.map { s in InkStroke(s.points.map { CGPoint(x: $0.x / space, y: $0.y / space) }) }))
+        write([], page: page)
+    }
+
+    // MARK: Seleção
+
+    func select(_ ids: Set<UUID>, step: Int? = nil) {
+        selection = ids
+        selectedStep = ids.count == 1 ? step : nil
+        if let id = ids.first, ids.count == 1, let e = layout.event(id)?.box {
+            cursor = Cursor(part: e.location.part, staff: e.location.staff, measure: e.location.measure, tick: e.tick)
+        }
+    }
+
+    func tap(page: Int, _ p: CGPoint) {
+        let hit = layout.pick(page: page, p, tolerance: 1.2)
+        if tool == .erase {
+            if let hit { erase(hit.box, step: hit.step) }
+            return
+        }
+        if tool == .insert {
+            insert(page: page, p, over: hit?.box)
+            return
+        }
+        if let hit {
+            select([hit.box.id], step: hit.box.heads.count > 1 ? hit.step : nil)
+        } else {
+            select([])
+            moveCursor(page: page, p)
+        }
+    }
+
+    private func moveCursor(page: Int, _ p: CGPoint) {
+        guard let h = layout.hit(page: page, p) else { return }
+        let before = h.measure.columns.last { $0.x <= p.x + layout.space }
+        cursor = Cursor(part: h.part, staff: h.staff, measure: h.measure.index, tick: before?.tick ?? 0)
+    }
+
+    func selectMeasure() {
+        let c = cursor
+        guard score.parts.indices.contains(c.part) else { return }
+        select(Set(score.parts[c.part].staves.flatMap { $0[c.measure].voices.joined() }.map(\.id)))
+    }
+
+    func selectAll() {
+        let parts = visibleParts ?? Array(score.parts.indices)
+        select(Set(parts.flatMap { score.parts[$0].staves.joined().flatMap(\.voices).joined() }.map(\.id)))
+    }
+
+    func erase(_ box: EventBox, step: Int?) {
+        edit { s in if let step { s.deleteNote(step, in: box.id) } else { s.delete([box.id]) } }
+    }
+
+    // MARK: Inserção convencional
+
+    private func insert(page: Int, _ p: CGPoint, over existing: EventBox?) {
+        guard let h = layout.hit(page: page, p) else { return }
+        let clef = score.clef(part: h.part, staff: h.staff, measure: h.measure.index)
+        let step = clef.bottomLineStep + Int((8 - 2 * (p.y - h.staffTop) / layout.space).rounded())
+        let voice = voice
+        let m = h.measure.index
+        let boxes = layout.pages[page].systems[h.system].events.filter {
+            $0.location.part == h.part && $0.location.staff == h.staff && $0.location.measure == m && $0.location.voice == voice
+        }
+        let column = boxes.first { abs($0.rect.midX - p.x) < layout.space }
+        let index = boxes.filter { $0.rect.midX < p.x }.count
+        let duration = insertDuration
+        let rest = insertRest
+        var created: UUID?
+        edit { s in
+            let tick = column?.tick ?? s.parts[h.part].staves[h.staff][m].voices[voice][..<index].reduce(0) { $0 + $1.ticks }
+            let note = Note(Pitch(step: step, alter: s.impliedAlter(part: h.part, staff: h.staff, measure: m, tick: tick, step: step)))
+            if let column, !column.isRest, !rest {
+                s[column.location].add(note)
+                created = column.id
+            } else {
+                let event = Event(duration, rest ? [] : [note])
+                if let column {
+                    // Sobre uma pausa ou nota, ocupa o tempo dela.
+                    s.overwrite(part: h.part, staff: h.staff, voice: voice, measure: m, offset: column.tick, with: [event])
+                } else {
+                    s.insert(event, at: Location(part: h.part, staff: h.staff, measure: m, voice: voice, index: index))
+                }
+                created = event.id
+            }
+        }
+        if let created { select([created]) }
+    }
+
+    // MARK: Ações sobre a seleção
+
+    var selectedEvents: [Event] { selection.compactMap { id in score.location(of: id).map { score[$0] } } }
+
+    func setDuration(_ value: NoteValue) {
+        insertDuration.value = value
+        if !selection.isEmpty { edit { $0.setDuration(selection, value: value) } }
+    }
+
+    func toggleDot() {
+        let next = ((selectedEvents.first?.duration.dots ?? insertDuration.dots) + 1) % 3
+        insertDuration.dots = next
+        if !selection.isEmpty { edit { $0.setDuration(selection, dots: next) } }
+    }
+
+    func setAccidental(_ alter: Int) {
+        let step = selectedStep
+        edit { s in
+            s.update(selection) { e in
+                for i in e.notes.indices where step == nil || e.notes[i].pitch.step == step { e.notes[i].pitch.alter = alter }
+            }
+            // Alturas mudaram: ligaduras de valor podem ter perdido o par.
+            s.dropBrokenTies()
+        }
+    }
+
+    func toggle(_ mark: Mark) { edit { $0.update(selection) { $0.toggle(mark) } } }
+
+    func setDynamic(_ d: Dynamic?) {
+        guard let first = ordered.first else { return }
+        edit { $0.update([first]) { $0.dynamic = d } }
+    }
+
+    /// Ids selecionados em ordem de leitura, dentro da primeira parte selecionada.
+    private var ordered: [UUID] {
+        let l = selection.compactMap { id in score.location(of: id).map { (id, $0) } }
+        guard let first = l.map(\.1).min(by: { ($0.part, $0.staff, $0.voice) < ($1.part, $1.staff, $1.voice) }) else { return [] }
+        return l.filter { $0.1.part == first.part && $0.1.staff == first.staff && $0.1.voice == first.voice }
+            .sorted { ($0.1.measure, $0.1.index) < ($1.1.measure, $1.1.index) }.map(\.0)
+    }
+
+    func toggleSlur() {
+        let ids = ordered
+        guard let a = ids.first, let b = ids.last, a != b else {
+            message = "Selecione da primeira à última nota da ligadura."
+            return
+        }
+        edit { s in s.update([a]) { $0.slurTo = $0.slurTo == b ? nil : b } }
+    }
+
+    func toggleHairpin(_ crescendo: Bool) {
+        let ids = ordered
+        guard let a = ids.first, let b = ids.last, a != b else {
+            message = "Selecione da primeira à última nota do regulador."
+            return
+        }
+        let h = Hairpin(crescendo: crescendo, to: b)
+        edit { s in s.update([a]) { $0.hairpin = $0.hairpin == h ? nil : h } }
+    }
+
+    func toggleTie() { edit { $0.toggleTie(selection) } }
+
+    func tuplet(_ n: Int) {
+        var made = false
+        edit { made = $0.makeTuplet(selection, actual: n) }
+        if !made { message = "Selecione notas vizinhas que somem \(n) figuras iguais, no mesmo compasso." }
+    }
+
+    func setText(_ text: String, expression: Bool) {
+        guard let first = ordered.first else { return }
+        let value = text.isEmpty ? nil : text
+        edit { $0.update([first]) { if expression { $0.expression = value } else { $0.text = value } } }
+    }
+
+    func move(steps: Int) {
+        let step = selectedStep
+        edit { $0.moveDiatonic(selection, by: steps, onlyStep: step) }
+        if let step { selectedStep = step + steps }
+    }
+
+    func transpose(_ semitones: Int) { edit { $0.moveChromatic(selection, by: semitones) } }
+
+    func deleteSelection() {
+        if let step = selectedStep, let id = selection.first {
+            edit { $0.deleteNote(step, in: id) }
+        } else {
+            edit { $0.delete(selection) }
+        }
+        select([])
+    }
+
+    /// Arrastar mostra o resultado ao vivo e vira uma única etapa de desfazer.
+    func drag(steps: Int) {
+        if dragOrigin == nil { dragOrigin = score }
+        guard var s = dragOrigin else { return }
+        s.moveDiatonic(selection, by: steps, onlyStep: selectedStep)
+        score = s
+        relayout()
+    }
+
+    func endDrag(steps: Int, cancelled: Bool) {
+        guard let origin = dragOrigin else { return }
+        dragOrigin = nil
+        let moved = score
+        score = origin
+        if cancelled { relayout() } else {
+            apply(moved)
+            if let step = selectedStep, moved != origin { selectedStep = step + steps }
+        }
+    }
+
+    // MARK: Área de transferência
+
+    private static let clipType = "app.pautas.trecho"
+
+    func copy() {
+        guard let clip = score.copy(selection), let data = try? JSONEncoder().encode(clip) else { return }
+        UIPasteboard.general.setData(data, forPasteboardType: Self.clipType)
+    }
+
+    func cut() {
+        copy()
+        deleteSelection()
+    }
+
+    func paste() {
+        guard let data = UIPasteboard.general.data(forPasteboardType: Self.clipType), let clip = try? JSONDecoder().decode(Clip.self, from: data) else {
+            message = "Não há notas copiadas."
+            return
+        }
+        let c = cursor
+        var ids: Set<UUID> = []
+        edit { ids = $0.paste(clip, part: c.part, staff: c.staff, measure: c.measure, offset: c.tick) }
+        select(ids)
+    }
+
+    // MARK: Reprodução
+
+    func togglePlay() {
+        if player.isPlaying { return player.stop() }
+        // Continua de onde parou, a não ser que o cursor tenha sido movido.
+        player.play(score, from: player.tick)
+        if let e = player.error { message = e }
+    }
+
+    func playFromCursor() {
+        let p = Performance(score)
+        let bar = p.bars.first { $0.measure == cursor.measure }
+        player.play(score, from: (bar?.start ?? 0) + min(cursor.tick, bar?.length ?? 0))
+        if let e = player.error { message = e }
+    }
+
+    func toggleEraser() { tool = tool == .erase ? previousTool : .erase }
+}
