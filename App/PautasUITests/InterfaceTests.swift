@@ -12,6 +12,8 @@ final class InterfaceTests: XCTestCase {
         add(a)
     }
 
+    private func point(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+
     private func start(_ orientation: UIDeviceOrientation, finger: Bool = false) {
         XCUIDevice.shared.orientation = orientation
         app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"]
@@ -24,7 +26,8 @@ final class InterfaceTests: XCTestCase {
         start(.landscapeLeft)
         shot("1-editor-paisagem")
         app.buttons["Selecionar"].firstMatch.tap()
-        app.descendants(matching: .any)["papel"].firstMatch.press(forDuration: 0.6, thenDragTo: app.buttons["Voz 1"])
+        // Do meio dos acordes do piano até antes do começo do violino.
+        point(0.55, 0.62).press(forDuration: 0.6, thenDragTo: point(0.26, 0.34))
         shot("2-selecao")
         XCTAssert(app.buttons["Staccato"].waitForExistence(timeout: 5), "A área arrastada devia selecionar notas")
         app.buttons["Staccato"].firstMatch.tap()
@@ -52,14 +55,12 @@ final class InterfaceTests: XCTestCase {
 
     func testFingerWriting() {
         start(.portrait, finger: true)
-        let paper = app.descendants(matching: .any)["papel"].firstMatch
         XCTAssertFalse(app.buttons["Desfazer"].firstMatch.isEnabled)
-        // Uma barra vertical sobre a pauta de cima, já no trecho vazio.
-        let top = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-        top.press(forDuration: 0.05, thenDragTo: paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24)))
+        // Uma haste no acorde de semibreves do segundo compasso do piano o transforma em mínimas.
+        point(0.457, 0.345).press(forDuration: 0.05, thenDragTo: point(0.457, 0.315))
         sleep(3)
         shot("8-dedo")
-        XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled || app.staticTexts["Não reconheci este traço"].exists, "O traço do dedo não chegou à partitura")
+        XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled, "O traço do dedo não chegou à partitura")
         app.buttons["Biblioteca"].firstMatch.tap()
         XCTAssert(app.buttons["Nova partitura"].waitForExistence(timeout: 10))
         sleep(2)

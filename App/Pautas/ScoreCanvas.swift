@@ -48,6 +48,8 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     private var tool: Tool = .pen
     private var timer: Timer?
     private var fitted = false
+    /// Até o primeiro gesto, a página fica no começo mesmo que as barras mudem de tamanho.
+    private var untouched = true
     private var dragStart = CGPoint.zero
     private lazy var drag = UIPanGestureRecognizer(target: self, action: #selector(dragNotes))
     private lazy var pencilPan = UIPanGestureRecognizer(target: self, action: #selector(pencilDrag))
@@ -205,9 +207,12 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
             scroll.zoomScale = min(2.2, bounds.width / content.bounds.width)
         }
         center()
+        if untouched { scroll.contentOffset = CGPoint(x: -scroll.adjustedContentInset.left, y: -scroll.adjustedContentInset.top) }
         pinCanvas()
         updatePages()
     }
+
+    func scrollViewDidChangeAdjustedContentInset(_ s: UIScrollView) { setNeedsLayout() }
 
     private func center() {
         let x = max(0, (scroll.bounds.width - content.frame.width) / 2)
@@ -229,6 +234,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         let area = scroll.convert(playheadView.frame, from: content).insetBy(dx: 0, dy: -20)
         let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
         if !scroll.isDragging, !scroll.isZooming, area.minY < visible.minY || area.maxY > visible.maxY {
+            untouched = false
             let limit = max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: min(limit, area.minY - scroll.adjustedContentInset.top - 40)), animated: true)
         }
@@ -247,8 +253,14 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     }
     func scrollViewDidEndZooming(_ s: UIScrollView, with view: UIView?, atScale: CGFloat) { updatePages() }
     // A tinta está presa à janela: precisa virar notação antes que a página se mova.
-    func scrollViewWillBeginDragging(_ s: UIScrollView) { commitInk() }
-    func scrollViewWillBeginZooming(_ s: UIScrollView, with view: UIView?) { commitInk() }
+    func scrollViewWillBeginDragging(_ s: UIScrollView) {
+        untouched = false
+        commitInk()
+    }
+    func scrollViewWillBeginZooming(_ s: UIScrollView, with view: UIView?) {
+        untouched = false
+        commitInk()
+    }
 
     // MARK: Escrita
 

@@ -19,7 +19,6 @@ enum ScoreRenderer {
             return f
         }
         ctx.saveGState()
-        ctx.textMatrix = .identity
         ctx.setLineCap(.butt)
         let ink = UIColor.black.cgColor
         let marked = highlight.color.cgColor
@@ -37,6 +36,8 @@ enum ScoreRenderer {
                 ctx.saveGState()
                 ctx.translateBy(x: p.x, y: p.y)
                 ctx.scaleBy(x: 1, y: -1)
+                // Desenhar texto deixa a sua posição na matriz, e ela deslocaria este símbolo.
+                ctx.textMatrix = .identity
                 var origin = CGPoint.zero
                 CTFontDrawGlyphs(f, &glyph, &origin, 1, ctx)
                 ctx.restoreGState()
