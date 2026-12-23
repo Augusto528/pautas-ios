@@ -123,7 +123,7 @@ extension Score {
     }
 
     /// Uma ligadura de valor só existe entre alturas iguais e vizinhas.
-    mutating func dropBrokenTies() {
+    public mutating func dropBrokenTies() {
         for p in parts.indices {
             for s in parts[p].staves.indices {
                 for m in parts[p].staves[s].indices {
