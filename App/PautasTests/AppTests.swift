@@ -168,6 +168,28 @@ import UIKit
         #expect(saved == e.score)
     }
 
+    @Test func eraserTakesOneSymbol() throws {
+        let e = try editor(score(["violin"]))
+        let last = e.score.measures.count - 1
+        e.edit { $0.setClef(.bass, part: 0, staff: 0, measure: 1) }
+        func tap(_ symbol: ScoreSymbol) throws {
+            let (page, item) = try #require(e.layout.pages.enumerated().lazy.compactMap { n, p in p.items.first { $0.symbol == symbol }.map { (n, $0) } }.first)
+            switch item.op {
+            case .line(let a, let b, _): e.tap(page: page, CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
+            case .glyph(_, let p, _): e.tap(page: page, CGPoint(x: p.x + e.layout.space, y: p.y))
+            default: Issue.record("desenho inesperado")
+            }
+        }
+        e.tool = .erase
+        try tap(.clef(part: 0, staff: 0, measure: 1, tick: 0))
+        #expect(e.score.parts[0].staves[0][1].clef == nil)
+        try tap(.barline(measure: last))
+        #expect(e.score.measures[last].barline == nil && e.score.measures.count == last + 1 && e.message == nil)
+        // A clave inicial não sai, e a pessoa fica sabendo.
+        try tap(.clef(part: 0, staff: 0, measure: 0, tick: 0))
+        #expect(e.message != nil)
+    }
+
     private func find<T: UIView>(_ type: T.Type, in v: UIView) -> T? { v as? T ?? v.subviews.lazy.compactMap { self.find(type, in: $0) }.first }
 
     /// Arquivo .mxl compactado de verdade, feito com `zip`.

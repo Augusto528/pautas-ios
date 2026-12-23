@@ -4,6 +4,7 @@ Versão de teste do Pautas para iPad (iPadOS 18 ou mais novo).
 
 **Novidades:**
 
+- A borracha apaga cada símbolo sozinho, sem levar a nota: claves, armaduras, fórmulas, barras, acidentes, pontos, ligaduras, reguladores, dinâmicas, articulações, números de quiáltera, textos e traços não reconhecidos. Rabiscar sobre o símbolo com a caneta também apaga.
 - Claves em qualquer lugar do compasso e em qualquer linha da pauta. Tocar numa clave abre a tela para trocar o tipo, a linha da nota de referência, a oitava e a posição. Armadura e fórmula também podem ser escritas à mão ou tocadas no meio da partitura.
 - "Treinar com minha letra", na biblioteca: você copia as figuras pedidas (notas, grupos de colcheias, acordes, pontos, pausas, claves e sinais) e o app ajusta o reconhecedor à sua letra, dentro do iPad. As amostras podem ser exportadas para melhorar o reconhecedor de todos. Uma haste escrita sobre uma semibreve agora a transforma em mínima, e a semibreve ganhou o espaço certo na página.
 

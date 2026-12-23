@@ -210,16 +210,15 @@ final class Editor {
     }
 
     func tap(page: Int, _ p: CGPoint) {
+        if tool == .erase {
+            erase(page: page, p, tolerance: 1.2)
+            return
+        }
         if tool != .insert, let c = layout.clef(page: page, p) {
-            if tool == .erase {
-                let o = score.clefOrigin(part: c.part, staff: c.staff, measure: c.measure, tick: c.tick)
-                edit { $0.removeClef(part: c.part, staff: c.staff, measure: o.measure, tick: o.tick) }
-            } else {
-                select([])
-                cursor = Cursor(part: c.part, staff: c.staff, measure: c.measure, tick: c.tick)
-                tappedClef = c
-                request = .clef
-            }
+            select([])
+            cursor = Cursor(part: c.part, staff: c.staff, measure: c.measure, tick: c.tick)
+            tappedClef = c
+            request = .clef
             return
         }
         if tool == .pen || tool == .select, let m = layout.signature(page: page, p) {
@@ -229,10 +228,6 @@ final class Editor {
             return
         }
         let hit = layout.pick(page: page, p, tolerance: 1.2)
-        if tool == .erase {
-            if let hit { erase(hit.box, step: hit.step) }
-            return
-        }
         if tool == .insert {
             insert(page: page, p, over: hit?.box)
             return
@@ -262,8 +257,34 @@ final class Editor {
         select(Set(parts.flatMap { score.parts[$0].staves.joined().flatMap(\.voices).joined() }.map(\.id)))
     }
 
-    func erase(_ box: EventBox, step: Int?) {
-        edit { s in if let step { s.deleteNote(step, in: box.id) } else { s.delete([box.id]) } }
+    /// Apaga só o que está sob o ponto: traço não reconhecido, sinal ou nota. Verdadeiro se algo saiu.
+    @discardableResult
+    func erase(page: Int, _ p: CGPoint, tolerance: CGFloat, sweeping: Bool = false) -> Bool {
+        let near = 0.8 * layout.space
+        if let i = pendingInk[page]?.firstIndex(where: { $0.points.contains { hypot($0.x - p.x, $0.y - p.y) < near } }) {
+            pendingInk[page]?.remove(at: i)
+            if pendingInk[page]?.isEmpty == true { pendingInk[page] = nil }
+            return true
+        }
+        let before = score
+        if let symbol = layout.symbol(page: page, p) {
+            // Passar a borracha não rearranja compassos; para isso é preciso tocar no sinal.
+            switch symbol {
+            case .time, .barline, .key, .clef, .repeatStart: if sweeping { return false }
+            default: break
+            }
+            edit { $0.erase(symbol) }
+            guard score == before else { return true }
+            switch symbol {
+            case .barline: message = "Esta barra separa dois compassos completos. Para excluir um deles, use “Apagar compasso” nos ajustes do compasso."
+            case .clef, .key, .time: message = "A partitura precisa deste sinal no começo. Para trocá-lo, toque nele com a ferramenta Escrever ou Selecionar."
+            default: break
+            }
+            return false
+        }
+        guard let hit = layout.pick(page: page, p, tolerance: tolerance) else { return false }
+        edit { s in if let step = hit.step { s.deleteNote(step, in: hit.box.id) } else { s.delete([hit.box.id]) } }
+        return score != before
     }
 
     // MARK: Inserção convencional

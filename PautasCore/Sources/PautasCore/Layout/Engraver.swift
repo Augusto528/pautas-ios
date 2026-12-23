@@ -144,13 +144,14 @@ struct Engraver {
         let (g, position) = clefGlyph(c)
         let top = y(position) - CGFloat(g.metrics.top) * sp * scale
         let bottom = y(position) - CGFloat(g.metrics.bottom) * sp * scale
-        pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x, y: y(position)), scale: scale)))
+        let symbol = ScoreSymbol.clef(part: lanes[k].part, staff: lanes[k].staff, measure: m, tick: tick)
+        pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x, y: y(position)), scale: scale), symbol: symbol))
         pen.cover(top)
         pen.cover(bottom)
         if c.octave != 0, g != .gClef8vb {
             // Oito pequeno, acima ou abaixo da clave.
             let at = c.octave > 0 ? top - 0.15 * sp : bottom + 1.1 * sp
-            pen.items.append(DrawItem(op: .glyph(.tuplet8, CGPoint(x: x + 0.9 * sp * scale, y: at), scale: 0.65)))
+            pen.items.append(DrawItem(op: .glyph(.tuplet8, CGPoint(x: x + 0.9 * sp * scale, y: at), scale: 0.65), symbol: symbol))
             pen.cover(at - sp)
             pen.cover(at)
         }
@@ -467,13 +468,14 @@ struct Engraver {
 
     private func barlines(_ system: inout System, _ box: MeasureBox, _ a: CGFloat, _ b: CGFloat, staffTops: [CGFloat]) {
         let info = score.measures[box.index]
+        var symbol = ScoreSymbol.barline(measure: box.index)
         func bar(_ x: CGFloat, _ w: CGFloat) {
-            system.items.append(DrawItem(op: .line(CGPoint(x: x, y: a), CGPoint(x: x, y: b), width: w * sp)))
+            system.items.append(DrawItem(op: .line(CGPoint(x: x, y: a), CGPoint(x: x, y: b), width: w * sp), symbol: symbol))
         }
         func dots(_ x: CGFloat) {
             for t in staffTops {
                 for y in [1.5, 2.5] {
-                    system.items.append(DrawItem(op: .glyph(.repeatDot, CGPoint(x: x, y: t + (y + 0) * sp), scale: 1)))
+                    system.items.append(DrawItem(op: .glyph(.repeatDot, CGPoint(x: x, y: t + (y + 0) * sp), scale: 1), symbol: symbol))
                 }
             }
         }
@@ -492,6 +494,7 @@ struct Engraver {
             bar(x - 0.08 * sp, 0.16)
         }
         if info.repeatStart == true {
+            symbol = .repeatStart(measure: box.index)
             let header = box.contentX - 1.6 * sp
             bar(header + 0.25 * sp, 0.5)
             bar(header + 0.95 * sp, 0.16)
@@ -601,19 +604,19 @@ struct Engraver {
         if let kx = h.keyX, clef != .percussion {
             let old = m > 0 && !first ? score.writtenKey(part: lane.part, measure: m - 1) : nil
             for (i, (g, position)) in keyGlyphs(measures[m].keys[k], old: old, clef).enumerated() {
-                pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x + kx + CGFloat(i) * 0.95 * sp, y: y(position)), scale: 1)))
+                pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x + kx + CGFloat(i) * 0.95 * sp, y: y(position)), scale: 1), symbol: .key(measure: m)))
             }
         }
         if let tx = h.timeX, let t = score.measures[m].time {
             if let symbol = t.symbol {
-                pen.items.append(DrawItem(op: .glyph(symbol == .cut ? .timeCut : .timeCommon, CGPoint(x: x + tx, y: 2 * sp), scale: 1)))
+                pen.items.append(DrawItem(op: .glyph(symbol == .cut ? .timeCut : .timeCommon, CGPoint(x: x + tx, y: 2 * sp), scale: 1), symbol: .time(measure: m)))
             } else {
                 let width = CGFloat(max("\(t.beats)".count, "\(t.unit)".count)) * 1.75
                 for (n, line) in [(t.beats, 1.0), (t.unit, 3.0)] {
                     let digits = "\(n)".compactMap(\.wholeNumberValue).map { Glyph(rawValue: 0xE080 + UInt32($0))! }
                     var dx = (width - digits.reduce(0) { $0 + CGFloat($1.metrics.width) }) / 2
                     for d in digits {
-                        pen.items.append(DrawItem(op: .glyph(d, CGPoint(x: x + tx + dx * sp, y: line * sp), scale: 1)))
+                        pen.items.append(DrawItem(op: .glyph(d, CGPoint(x: x + tx + dx * sp, y: line * sp), scale: 1), symbol: .time(measure: m)))
                         dx += CGFloat(d.metrics.width)
                     }
                 }
@@ -756,7 +759,7 @@ struct Engraver {
     private func drawEvent(_ pen: inout StaffPen, _ p: inout Placed, _ accidentals: [Int?], _ instrument: Instrument, two: Bool) {
         let e = p.event
         let id = e.id
-        func add(_ op: DrawOp, step: Int? = nil) { pen.items.append(DrawItem(op: op, event: id, step: step)) }
+        func add(_ op: DrawOp, step: Int? = nil, _ symbol: ScoreSymbol? = nil) { pen.items.append(DrawItem(op: op, event: id, step: step, symbol: symbol)) }
 
         if e.isRest {
             let g = restGlyph(e.duration.value)
@@ -765,7 +768,7 @@ struct Engraver {
             add(.glyph(g, CGPoint(x: p.x, y: line * sp), scale: 1))
             for d in 0..<e.duration.dots {
                 let dx = CGFloat(g.metrics.width) + 0.3 + CGFloat(d) * 0.55
-                add(.glyph(.augmentationDot, CGPoint(x: p.x + dx * sp, y: (line - 0.5) * sp), scale: 1))
+                add(.glyph(.augmentationDot, CGPoint(x: p.x + dx * sp, y: (line - 0.5) * sp), scale: 1), .dot(id))
             }
             p.top = (line - CGFloat(g.metrics.top)) * sp
             p.bottom = (line - CGFloat(g.metrics.bottom)) * sp
@@ -794,7 +797,8 @@ struct Engraver {
         for a in accidentalColumns(e, accidentals) {
             let g: Glyph = [-2: .doubleFlat, -1: .flat, 0: .natural, 1: .sharp, 2: .doubleSharp][a.alter]!
             let extra = displaced.contains(-1) ? wide : 0
-            add(.glyph(g, CGPoint(x: p.x - (a.x + extra) * sp, y: y(p.positions[a.note])), scale: 1), step: e.notes[a.note].pitch.step)
+            add(.glyph(g, CGPoint(x: p.x - (a.x + extra) * sp, y: y(p.positions[a.note])), scale: 1), step: e.notes[a.note].pitch.step,
+                .accidental(id, step: e.notes[a.note].pitch.step))
         }
         var dotted = Set<Int>()
         for position in p.positions.reversed() where e.duration.dots > 0 {
@@ -803,7 +807,7 @@ struct Engraver {
             if dotted.contains(spot) { spot -= 2 }
             guard dotted.insert(spot).inserted else { continue }
             for d in 0..<e.duration.dots {
-                add(.glyph(.augmentationDot, CGPoint(x: headRight + (0.35 + 0.55 * CGFloat(d)) * sp, y: y(spot)), scale: 1))
+                add(.glyph(.augmentationDot, CGPoint(x: headRight + (0.35 + 0.55 * CGFloat(d)) * sp, y: y(spot)), scale: 1), .dot(id))
             }
         }
         p.top = y(p.positions.last!) - 0.5 * sp
@@ -876,15 +880,15 @@ struct Engraver {
             var x = (x1 + x2 - width) / 2
             let baseline = edge + 0.7 * sp - (up ? 0.4 : 0) * sp
             for d in digits {
-                pen.items.append(DrawItem(op: .glyph(d, CGPoint(x: x, y: baseline), scale: 1)))
+                pen.items.append(DrawItem(op: .glyph(d, CGPoint(x: x, y: baseline), scale: 1), symbol: .tuplet(t.id)))
                 x += CGFloat(d.metrics.width) * sp
             }
             if !beams.contains(i..<(j + 1)) {
                 let hook = (up ? 0.7 : -0.7) * sp
                 let mid = baseline - 0.7 * sp
                 for (a, b, h) in [(x1, (x1 + x2 - width) / 2 - 0.4 * sp, x1), ((x1 + x2 + width) / 2 + 0.4 * sp, x2, x2)] where b > a {
-                    pen.items.append(DrawItem(op: .line(CGPoint(x: a, y: mid), CGPoint(x: b, y: mid), width: 0.16 * sp)))
-                    pen.items.append(DrawItem(op: .line(CGPoint(x: h, y: mid), CGPoint(x: h, y: mid + hook), width: 0.16 * sp)))
+                    pen.items.append(DrawItem(op: .line(CGPoint(x: a, y: mid), CGPoint(x: b, y: mid), width: 0.16 * sp), symbol: .tuplet(t.id)))
+                    pen.items.append(DrawItem(op: .line(CGPoint(x: h, y: mid), CGPoint(x: h, y: mid + hook), width: 0.16 * sp), symbol: .tuplet(t.id)))
                 }
             }
             pen.cover(baseline - 1.6 * sp)
@@ -901,9 +905,9 @@ struct Engraver {
         let marks = p.event.marks ?? []
         let id = p.event.id
         let centre = p.x + headWidth / 2 * sp
-        func add(_ g: Glyph, _ y: CGFloat) {
+        func add(_ mark: Mark, _ g: Glyph, _ y: CGFloat) {
             pen.items.append(
-                DrawItem(op: .glyph(g, CGPoint(x: centre - CGFloat(g.metrics.left + g.metrics.right) / 2 * sp, y: y), scale: 1), event: id))
+                DrawItem(op: .glyph(g, CGPoint(x: centre - CGFloat(g.metrics.left + g.metrics.right) / 2 * sp, y: y), scale: 1), event: id, symbol: .mark(id, mark)))
         }
         // Junto à cabeça, do lado oposto à haste.
         let above = two ? p.location.voice == 0 : !p.up
@@ -919,7 +923,7 @@ struct Engraver {
                 // Dentro da pauta, centraliza no espaço para não cobrir linhas.
                 if edge > 0, edge < 4 * sp { edge = ((edge / sp - 0.5).rounded(above ? .down : .up) + 0.5) * sp }
                 let middle = above ? edge - height / 2 : edge + height / 2
-                add(g, middle + CGFloat(g.metrics.top + g.metrics.bottom) / 2 * sp)
+                add(mark, g, middle + CGFloat(g.metrics.top + g.metrics.bottom) / 2 * sp)
                 edge += (above ? -1 : 1) * (height + 0.35 * sp)
                 if above { p.top = min(p.top, edge) } else { p.bottom = max(p.bottom, edge) }
             }
@@ -931,12 +935,12 @@ struct Engraver {
             (.fermata, .fermataAbove),
         ]
         for (mark, g) in high where marks.contains(mark) {
-            add(g, y + CGFloat(g.metrics.bottom) * sp)
+            add(mark, g, y + CGFloat(g.metrics.bottom) * sp)
             y -= (CGFloat(g.metrics.top - g.metrics.bottom) + 0.4) * sp
             p.top = min(p.top, y)
         }
         if let t = p.event.text, !t.isEmpty {
-            pen.items.append(DrawItem(op: .text(t, CGPoint(x: p.x, y: y - 0.2 * sp), .italic, size: 2.1 * sp, .left), event: id))
+            pen.items.append(DrawItem(op: .text(t, CGPoint(x: p.x, y: y - 0.2 * sp), .italic, size: 2.1 * sp, .left), event: id, symbol: .text(id)))
             y -= 2.4 * sp
             p.top = min(p.top, y)
         }
@@ -946,13 +950,13 @@ struct Engraver {
 
     // MARK: Ligaduras
 
-    private func curve(_ pen: inout StaffPen, _ a: CGPoint, _ b: CGPoint, height: CGFloat, id: UUID) {
+    private func curve(_ pen: inout StaffPen, _ a: CGPoint, _ b: CGPoint, height: CGFloat, id: UUID, _ symbol: ScoreSymbol) {
         let dx = b.x - a.x
         pen.items.append(
             DrawItem(
                 op: .curve(
                     a, CGPoint(x: a.x + dx * 0.25, y: a.y + height * 1.33), CGPoint(x: b.x - dx * 0.25, y: b.y + height * 1.33), b,
-                    thickness: 0.22 * sp), event: id))
+                    thickness: 0.22 * sp), event: id, symbol: symbol))
         pen.cover(min(a.y, b.y) + min(0, height))
         pen.cover(max(a.y, b.y) + max(0, height))
     }
@@ -973,7 +977,7 @@ struct Engraver {
                 var to = CGPoint(x: endX, y: y)
                 if i + 1 < placed.count { to.x = placed[i + 1].x + headWidth * 0.2 * sp }
                 let h = min(1.2 * sp, 0.35 * sp + (to.x - from.x) * 0.06)
-                curve(&pen, from, to, height: above ? -h : h, id: p.event.id)
+                curve(&pen, from, to, height: above ? -h : h, id: p.event.id, .tie(p.event.id, step: note.pitch.step))
             }
         }
         // Continuação no começo do sistema.
@@ -986,7 +990,7 @@ struct Engraver {
                 let y = y(first.positions[i]) + (above ? -0.55 : 0.55) * sp
                 curve(
                     &pen, CGPoint(x: max(boxes[0].x0, first.x - 2.5 * sp), y: y), CGPoint(x: first.x + headWidth * 0.2 * sp, y: y),
-                    height: (above ? -0.5 : 0.5) * sp, id: first.event.id)
+                    height: (above ? -0.5 : 0.5) * sp, id: first.event.id, .tie(last.id, step: n.pitch.step))
             }
         }
     }
@@ -1010,7 +1014,7 @@ struct Engraver {
                 let need = above ? chord - p.top + 0.6 * sp : p.bottom - chord + 0.6 * sp
                 h = max(h, need / max(0.5, 4 * t * (1 - t)))
             }
-            curve(&pen, a, b, height: above ? -h : h, id: id)
+            curve(&pen, a, b, height: above ? -h : h, id: id, .slur(id))
         }
         let index = Dictionary(uniqueKeysWithValues: placed.enumerated().map { ($1.event.id, $0) })
         for (i, p) in placed.enumerated() {
@@ -1058,7 +1062,7 @@ struct Engraver {
             for s in [-1.0, 1.0] {
                 pen.items.append(
                     DrawItem(
-                        op: .line(CGPoint(x: x1, y: y + s * from * sp), CGPoint(x: x2, y: y + s * to * sp), width: 0.16 * sp), event: id))
+                        op: .line(CGPoint(x: x1, y: y + s * from * sp), CGPoint(x: x2, y: y + s * to * sp), width: 0.16 * sp), event: id, symbol: .hairpin(id)))
             }
             pen.cover(y + sp)
         }
@@ -1076,7 +1080,7 @@ struct Engraver {
                 let start = p.x + headWidth / 2 * sp - width(d) / 2
                 x = start
                 for g in glyphs(d) {
-                    pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x, y: line), scale: 1), event: p.event.id))
+                    pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x, y: line), scale: 1), event: p.event.id, symbol: .dynamic(p.event.id)))
                     x += CGFloat(g.metrics.width) * sp
                 }
                 x += 0.5 * sp
@@ -1095,7 +1099,7 @@ struct Engraver {
             if let t = p.event.expression, !t.isEmpty {
                 let hasSymbol = p.event.dynamic != nil || wedges.contains { $0.0 <= p.x && p.x < $0.1 }
                 let y = line + (hasSymbol ? 2 : 0) * sp
-                pen.items.append(DrawItem(op: .text(t, CGPoint(x: p.x, y: y), .italic, size: 2.1 * sp, .left), event: p.event.id))
+                pen.items.append(DrawItem(op: .text(t, CGPoint(x: p.x, y: y), .italic, size: 2.1 * sp, .left), event: p.event.id, symbol: .expression(p.event.id)))
                 pen.cover(y + 0.6 * sp)
             }
         }
