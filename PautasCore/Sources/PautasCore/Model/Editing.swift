@@ -1,0 +1,536 @@
+import Foundation
+
+/// Operações de edição. São funções puras sobre o valor `Score`, então desfazer é guardar o valor anterior.
+extension Score {
+    // MARK: Notas
+
+    /// Insere na posição pedida, empurrando o que vem depois dentro do compasso.
+    public mutating func insert(_ event: Event, at l: Location) {
+        let count = parts[l.part].staves[l.staff][l.measure].voices[l.voice].count
+        parts[l.part].staves[l.staff][l.measure].voices[l.voice].insert(event, at: min(l.index, count))
+    }
+
+    /// Nota no meio do compasso vira pausa, para não deslocar as seguintes. No fim, some.
+    public mutating func delete(_ ids: Set<UUID>) {
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                for m in parts[p].staves[s].indices {
+                    for v in parts[p].staves[s][m].voices.indices {
+                        var voice = parts[p].staves[s][m].voices[v]
+                        guard voice.contains(where: { ids.contains($0.id) }) else { continue }
+                        voice = voice.compactMap { e in
+                            guard ids.contains(e.id) else { return e }
+                            // Dentro de uma quiáltera a pausa preserva o grupo.
+                            return e.isRest && e.duration.tuplet == nil ? nil : Event(e.duration)
+                        }
+                        while voice.last?.isRest == true, voice.last?.duration.tuplet == nil { voice.removeLast() }
+                        if voice.allSatisfy(\.isRest) { voice = [] }
+                        parts[p].staves[s][m].voices[v] = voice
+                    }
+                }
+            }
+        }
+        dropBrokenTies()
+    }
+
+    /// Remove uma única cabeça de um acorde.
+    public mutating func deleteNote(_ step: Int, in id: UUID) {
+        guard let l = location(of: id) else { return }
+        if self[l].notes.count <= 1 { return delete([id]) }
+        self[l].notes.removeAll { $0.pitch.step == step }
+        dropBrokenTies()
+    }
+
+    public mutating func update(_ ids: Set<UUID>, _ change: (inout Event) -> Void) {
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                for m in parts[p].staves[s].indices {
+                    for v in parts[p].staves[s][m].voices.indices {
+                        for i in parts[p].staves[s][m].voices[v].indices
+                        where ids.contains(parts[p].staves[s][m].voices[v][i].id) {
+                            change(&parts[p].staves[s][m].voices[v][i])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Move por graus da pauta. A nota passa a seguir a armadura.
+    public mutating func moveDiatonic(_ ids: Set<UUID>, by steps: Int, onlyStep: Int? = nil) {
+        for id in ids {
+            guard let l = location(of: id) else { continue }
+            let key = writtenKey(part: l.part, measure: l.measure)
+            var e = self[l]
+            for i in e.notes.indices where onlyStep == nil || e.notes[i].pitch.step == onlyStep {
+                var p = Pitch(step: e.notes[i].pitch.step + steps)
+                p.alter = key.alter(letterIndex: p.letterIndex)
+                guard (0...127).contains(p.midi) else { return }
+                e.notes[i].pitch = p
+            }
+            e.notes = Event(e.duration, e.notes).notes
+            var seen = Set<Int>()
+            e.notes = e.notes.filter { seen.insert($0.pitch.step).inserted }
+            self[l] = e
+        }
+        dropBrokenTies()
+    }
+
+    public mutating func moveChromatic(_ ids: Set<UUID>, by semitones: Int) {
+        for id in ids {
+            guard let l = location(of: id) else { continue }
+            let key = writtenKey(part: l.part, measure: l.measure)
+            for i in self[l].notes.indices {
+                let old = self[l].notes[i].pitch
+                guard (0...127).contains(old.midi + semitones) else { return }
+                self[l].notes[i].pitch =
+                    semitones % 12 == 0
+                    ? Pitch(step: old.step + semitones / 12 * 7, alter: old.alter)
+                    : Pitch.spelled(midi: old.midi + semitones, key: key)
+            }
+        }
+        dropBrokenTies()
+    }
+
+    public mutating func setDuration(_ ids: Set<UUID>, value: NoteValue? = nil, dots: Int? = nil) {
+        update(ids) { e in
+            if let value { e.duration.value = value }
+            if let dots { e.duration.dots = dots }
+        }
+    }
+
+    /// Liga cada nota selecionada à seguinte de mesma altura. Se tudo já estiver ligado, desliga.
+    public mutating func toggleTie(_ ids: Set<UUID>) {
+        let targets = ids.compactMap { id in location(of: id).flatMap { l in next(after: l).map { (l, $0) } } }
+        func ties(_ a: Location, _ b: Location) -> [Int] {
+            self[a].notes.indices.filter { i in self[b].notes.contains { $0.pitch == self[a].notes[i].pitch } }
+        }
+        let allTied = targets.allSatisfy { a, b in ties(a, b).allSatisfy { self[a].notes[$0].tied == true } }
+        for (a, b) in targets { for i in ties(a, b) { self[a].notes[i].tied = allTied ? nil : true } }
+    }
+
+    public func next(after l: Location) -> Location? {
+        let staff = parts[l.part].staves[l.staff]
+        var n = l
+        if l.index + 1 < staff[l.measure].voices[l.voice].count {
+            n.index += 1
+            return n
+        }
+        guard l.measure + 1 < staff.count, !staff[l.measure + 1].voices[l.voice].isEmpty else { return nil }
+        n.measure += 1
+        n.index = 0
+        return n
+    }
+
+    /// Uma ligadura de valor só existe entre alturas iguais e vizinhas.
+    mutating func dropBrokenTies() {
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                for m in parts[p].staves[s].indices {
+                    for v in parts[p].staves[s][m].voices.indices {
+                        for i in parts[p].staves[s][m].voices[v].indices
+                        where parts[p].staves[s][m].voices[v][i].notes.contains(where: { $0.tied == true }) {
+                            let l = Location(part: p, staff: s, measure: m, voice: v, index: i)
+                            let following = next(after: l).map { self[$0].notes.map(\.pitch) } ?? []
+                            for n in self[l].notes.indices where !following.contains(self[l].notes[n].pitch) {
+                                self[l].notes[n].tied = nil
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Transforma eventos vizinhos da mesma voz e compasso em uma quiáltera. Falso se não formam um grupo.
+    @discardableResult
+    public mutating func makeTuplet(_ ids: Set<UUID>, actual: Int) -> Bool {
+        let ls = ids.compactMap(location(of:)).sorted { $0.index < $1.index }
+        guard let first = ls.first, let last = ls.last, last.index - first.index == ls.count - 1,
+            ls.allSatisfy({ $0.measure == first.measure && $0.staff == first.staff && $0.voice == first.voice
+                && $0.part == first.part })
+        else { return false }
+        if ls.allSatisfy({ self[$0].duration.tuplet != nil }) {
+            for l in ls { self[l].duration.tuplet = nil }
+            return true
+        }
+        guard ls.allSatisfy({ self[$0].duration.tuplet == nil }) else { return false }
+        // A soma precisa preencher `actual` figuras iguais: três colcheias, ou semínima + colcheia.
+        let total = ls.reduce(0) { $0 + self[$1].ticks }
+        guard total % actual == 0, NoteValue.allCases.contains(where: { $0.ticks == total / actual }) else {
+            return false
+        }
+        let tuplet = Tuplet.usual(actual)
+        for l in ls { self[l].duration.tuplet = tuplet }
+        return true
+    }
+
+    // MARK: Escrita por tempo
+
+    /// Substitui o conteúdo a partir de um instante, atravessando barras com ligaduras quando preciso.
+    /// Cria compassos no fim se faltarem.
+    public mutating func overwrite(
+        part: Int, staff: Int, voice: Int, measure: Int, offset: Int, with events: [Event]
+    ) {
+        var m = measure
+        var o = offset
+        var pending: [Event] = []
+        var start = offset
+        func room() -> Int { (m < measures.count ? capacity(at: m) : time(at: measures.count - 1).ticks) - o }
+
+        func flush(_ score: inout Score) {
+            guard !pending.isEmpty else { return }
+            score.replaceRange(part: part, staff: staff, voice: voice, measure: m, from: start, with: pending)
+            pending = []
+        }
+        for event in events {
+            var e = event
+            while true {
+                if room() <= 0 {
+                    flush(&self)
+                    m += 1
+                    o = 0
+                    start = 0
+                }
+                if m >= measures.count { appendMeasures(1) }
+                // shortcut: quiáltera que cruza a barra fica inteira no compasso, e a interface marca o excesso.
+                if e.ticks <= room() || e.duration.tuplet != nil {
+                    pending.append(e)
+                    o += e.ticks
+                    break
+                }
+                let head = Duration.decompose(room())
+                let tail = Duration.decompose(e.ticks - room())
+                guard !head.isEmpty, let firstTail = tail.first else {
+                    pending.append(e)
+                    o += e.ticks
+                    break
+                }
+                pending += Event.chain(e, head, tieLast: true)
+                o += head.reduce(0) { $0 + $1.ticks }
+                var rest = Event(firstTail, e.notes)
+                rest.slurTo = nil
+                let chain = Event.chain(rest, tail, tieLast: false)
+                if chain.count == 1 {
+                    e = chain[0]
+                } else {
+                    // O restante pode não caber em uma figura só: segue como sequência própria.
+                    flush(&self)
+                    m += 1
+                    if m >= measures.count { appendMeasures(1) }
+                    let after = events.drop { $0.id != event.id }.dropFirst()
+                    overwrite(
+                        part: part, staff: staff, voice: voice, measure: m, offset: 0, with: chain + Array(after))
+                    return
+                }
+            }
+        }
+        flush(&self)
+    }
+
+    /// Troca um intervalo dentro de um compasso, aparando o que ficar parcialmente coberto.
+    mutating func replaceRange(part: Int, staff: Int, voice: Int, measure: Int, from: Int, with new: [Event]) {
+        let end = from + new.reduce(0) { $0 + $1.ticks }
+        var before: [Event] = []
+        var after: [Event] = []
+        var filled = 0
+        var onset = 0
+        for e in parts[part].staves[staff][measure].voices[voice] {
+            let eEnd = onset + e.ticks
+            if eEnd <= from {
+                before.append(e)
+                filled = eEnd
+            } else if onset < from {
+                before += Event.chain(e, Duration.decompose(from - onset), tieLast: false)
+                filled = from
+            }
+            if onset >= end {
+                if after.isEmpty { after = Event.rests(onset - end) }
+                after.append(e)
+            }
+            onset = eEnd
+        }
+        if after.isEmpty, onset > end { after = Event.rests(onset - end) }
+        if filled < from { before += Event.rests(from - filled) }
+        parts[part].staves[staff][measure].voices[voice] = before + new + after
+    }
+
+    // MARK: Compassos
+
+    public mutating func appendMeasures(_ count: Int) {
+        insertMeasures(count, at: measures.count)
+    }
+
+    public mutating func insertMeasures(_ count: Int, at index: Int) {
+        guard count > 0 else { return }
+        let atEnd = index == measures.count
+        measures.insert(contentsOf: Array(repeating: MeasureInfo(), count: count), at: index)
+        if atEnd, index > 0, measures[index - 1].barline == .final {
+            measures[index - 1].barline = nil
+            measures[measures.count - 1].barline = .final
+        }
+        if index == 0 { moveSignatures(from: count, to: 0) }
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                parts[p].staves[s].insert(contentsOf: Array(repeating: StaffMeasure(), count: count), at: index)
+                if index == 0 {
+                    parts[p].staves[s][0].clef = parts[p].staves[s][count].clef
+                    parts[p].staves[s][count].clef = nil
+                }
+            }
+        }
+    }
+
+    private mutating func moveSignatures(from: Int, to: Int) {
+        measures[to].time = measures[from].time
+        measures[to].key = measures[from].key
+        measures[to].tempo = measures[from].tempo
+        measures[from].time = nil
+        measures[from].key = nil
+        measures[from].tempo = nil
+    }
+
+    public mutating func deleteMeasures(_ range: ClosedRange<Int>) {
+        guard range.count < measures.count else {
+            // Uma partitura tem sempre ao menos um compasso.
+            for p in parts.indices {
+                for s in parts[p].staves.indices {
+                    for m in range { parts[p].staves[s][m].voices = [[], []] }
+                }
+            }
+            return
+        }
+        let next = range.upperBound + 1
+        // Quem herda o início continua com a mesma fórmula, armadura, andamento e clave.
+        if next < measures.count {
+            measures[next].time = time(at: next)
+            measures[next].key = key(at: next)
+            if range.lowerBound > 0 {
+                if time(at: range.lowerBound - 1) == measures[next].time { measures[next].time = nil }
+                if key(at: range.lowerBound - 1) == measures[next].key { measures[next].key = nil }
+            }
+            if measures[next].tempo == nil { measures[next].tempo = measures[range].last { $0.tempo != nil }?.tempo }
+        }
+        let hadFinal = measures[range.upperBound].barline == .final && next == measures.count
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                if next < measures.count {
+                    let c = clef(part: p, staff: s, measure: next)
+                    let previous = range.lowerBound > 0 ? clef(part: p, staff: s, measure: range.lowerBound - 1) : nil
+                    parts[p].staves[s][next].clef = c == previous ? nil : c
+                }
+                parts[p].staves[s].removeSubrange(range)
+            }
+        }
+        measures.removeSubrange(range)
+        if hadFinal { measures[measures.count - 1].barline = .final }
+        dropBrokenTies()
+    }
+
+    /// Barra desenhada no meio do compasso: o que está à direita vai para um compasso novo.
+    public mutating func splitMeasure(_ measure: Int, atTick tick: Int) {
+        insertMeasures(1, at: measure + 1)
+        measures[measure + 1].barline = measures[measure].barline
+        measures[measure + 1].repeatEnd = measures[measure].repeatEnd
+        measures[measure].barline = nil
+        measures[measure].repeatEnd = nil
+        let total = capacity(at: measure)
+        if tick > 0, tick < total {
+            measures[measure].length = tick
+            measures[measure + 1].length = total - tick
+        }
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                for v in parts[p].staves[s][measure].voices.indices {
+                    var onset = 0
+                    let voice = parts[p].staves[s][measure].voices[v]
+                    let cut = voice.firstIndex { e in
+                        defer { onset += e.ticks }
+                        return onset >= tick
+                    } ?? voice.count
+                    parts[p].staves[s][measure].voices[v] = Array(voice[..<cut])
+                    parts[p].staves[s][measure + 1].voices[v] = Array(voice[cut...])
+                }
+            }
+        }
+    }
+
+    /// Nova fórmula de compasso até a próxima mudança, redistribuindo a música existente.
+    public mutating func setTime(_ new: TimeSignature, at measure: Int) {
+        guard new != time(at: measure) else {
+            measures[measure].time = new
+            return
+        }
+        let old = time(at: measure)
+        let end = measures.indices.first { $0 > measure && measures[$0].time != nil } ?? measures.count
+        if end < measures.count { measures[end].time = time(at: end) }
+        guard old.ticks != new.ticks else {
+            measures[measure].time = new
+            return
+        }
+
+        // Recolhe cada voz como sequência contínua, completando compassos incompletos com pausas.
+        var streams: [(p: Int, s: Int, v: Int, events: [Event])] = []
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                for v in 0..<2 {
+                    var events: [Event] = []
+                    var gap = 0
+                    for m in measure..<end {
+                        let voice = parts[p].staves[s][m].voices[v]
+                        if voice.isEmpty {
+                            gap += capacity(at: m)
+                            continue
+                        }
+                        events += Event.rests(gap) + voice
+                        gap = max(0, capacity(at: m) - parts[p].staves[s][m].ticks(voice: v))
+                    }
+                    if !events.isEmpty { streams.append((p, s, v, events)) }
+                    for m in measure..<end { parts[p].staves[s][m].voices[v] = [] }
+                }
+            }
+        }
+        measures[measure].time = new
+        for m in measure..<end { measures[m].length = nil }
+        let longest = streams.map { $0.events.reduce(0) { $0 + $1.ticks } }.max() ?? 0
+        let needed = (longest + new.ticks - 1) / new.ticks
+        if needed > end - measure { insertMeasures(needed - (end - measure), at: end) }
+        for s in streams {
+            overwrite(part: s.p, staff: s.s, voice: s.v, measure: measure, offset: 0, with: s.events)
+            // Compassos só de pausas voltam a ser vazios.
+            for m in measure..<measures.count where parts[s.p].staves[s.s][m].voices[s.v].allSatisfy(\.isRest) {
+                parts[s.p].staves[s.s][m].voices[s.v] = []
+            }
+        }
+    }
+
+    public mutating func setClef(_ clef: Clef, part: Int, staff: Int, measure: Int) {
+        let previous = measure > 0 ? self.clef(part: part, staff: staff, measure: measure - 1) : nil
+        parts[part].staves[staff][measure].clef = clef == previous ? nil : clef
+    }
+
+    public mutating func setKey(_ key: KeySignature, at measure: Int) {
+        measures[measure].key = measure > 0 && self.key(at: measure - 1) == key ? nil : key
+    }
+
+    // MARK: Partes
+
+    public mutating func addPart(_ instrument: Instrument) {
+        parts.append(Part(instrument: instrument, measureCount: measures.count))
+        numberDuplicates()
+    }
+
+    /// Troca o instrumento mantendo o som: reescreve as alturas se a transposição mudar.
+    public mutating func setInstrument(_ instrument: Instrument, part p: Int) {
+        let old = parts[p].instrument
+        let steps = old.transposeSteps - instrument.transposeSteps
+        let semitones = old.transposeSemitones - instrument.transposeSemitones
+        var part = Part(instrument: instrument, measureCount: measures.count, id: parts[p].id)
+        part.volume = parts[p].volume
+        part.pan = parts[p].pan
+        // Pautas a mais só são descartadas quando vazias, para não perder música.
+        for (s, staff) in parts[p].staves.enumerated() {
+            if s >= part.staves.count {
+                guard staff.contains(where: { $0.voices.contains { !$0.isEmpty } }) else { continue }
+                part.staves.append(staff)
+            }
+            for m in staff.indices {
+                part.staves[s][m].voices = staff[m].voices.map { voice in
+                    voice.map { e in
+                        var e = e
+                        if !old.isPercussion && !instrument.isPercussion {
+                            for i in e.notes.indices {
+                                e.notes[i].pitch = e.notes[i].pitch.transposed(steps: steps, semitones: semitones)
+                            }
+                        }
+                        return e
+                    }
+                }
+            }
+        }
+        parts[p] = part
+        numberDuplicates()
+    }
+
+    // MARK: Área de transferência
+
+    /// Copia a seleção como trechos por pauta e voz, com pausas nos vazios.
+    public func copy(_ ids: Set<UUID>) -> Clip? {
+        let ls = ids.compactMap(location(of:))
+        guard let firstPart = ls.map({ staffIndex(part: $0.part, staff: $0.staff) }).min() else { return nil }
+        var starts = [0]
+        for m in measures.indices { starts.append(starts[m] + capacity(at: m)) }
+        func onset(_ l: Location) -> Int {
+            let voice = parts[l.part].staves[l.staff][l.measure].voices[l.voice]
+            return starts[l.measure] + voice[..<l.index].reduce(0) { $0 + $1.ticks }
+        }
+        let origin = ls.map(onset).min() ?? 0
+        let groups = Dictionary(grouping: ls) { [staffIndex(part: $0.part, staff: $0.staff) - firstPart, $0.voice] }
+        let lanes = groups.map { key, group -> Clip.Lane in
+            var t = origin
+            var events: [Event] = []
+            for l in group.sorted(by: { onset($0) < onset($1) }) {
+                events += Event.rests(onset(l) - t) + [self[l]]
+                t = onset(l) + self[l].ticks
+            }
+            return Clip.Lane(staff: key[0], voice: key[1], events: events)
+        }
+        return Clip(lanes: lanes)
+    }
+
+    /// Cola sobre o conteúdo existente. Devolve os ids novos, para seleção.
+    @discardableResult
+    public mutating func paste(_ clip: Clip, part: Int, staff: Int, measure: Int, offset: Int) -> Set<UUID> {
+        let base = staffIndex(part: part, staff: staff)
+        let slots = parts.indices.flatMap { p in parts[p].staves.indices.map { (p, $0) } }
+        var fresh = Set<UUID>()
+        for lane in clip.lanes where base + lane.staff < slots.count {
+            let ids = Dictionary(uniqueKeysWithValues: lane.events.map { ($0.id, UUID()) })
+            var tuplets: [UUID: UUID] = [:]
+            let events = lane.events.map { e -> Event in
+                var e = e
+                e.id = ids[e.id]!
+                e.slurTo = e.slurTo.flatMap { ids[$0] }
+                e.hairpin = e.hairpin.flatMap { h in ids[h.to].map { Hairpin(crescendo: h.crescendo, to: $0) } }
+                if let t = e.duration.tuplet?.id {
+                    e.duration.tuplet?.id = tuplets[t] ?? UUID()
+                    tuplets[t] = e.duration.tuplet?.id
+                }
+                fresh.insert(e.id)
+                return e
+            }
+            let (p, s) = slots[base + lane.staff]
+            overwrite(part: p, staff: s, voice: lane.voice, measure: measure, offset: offset, with: events)
+        }
+        dropBrokenTies()
+        return fresh
+    }
+
+    private func staffIndex(part: Int, staff: Int) -> Int {
+        parts[..<part].reduce(0) { $0 + $1.staves.count } + staff
+    }
+}
+
+public struct Clip: Codable, Sendable {
+    public struct Lane: Codable, Sendable {
+        public var staff: Int
+        public var voice: Int
+        public var events: [Event]
+    }
+    public var lanes: [Lane]
+}
+
+extension Event {
+    /// A mesma nota em várias figuras ligadas. A primeira mantém o id e as marcas.
+    static func chain(_ e: Event, _ durations: [Duration], tieLast: Bool) -> [Event] {
+        durations.enumerated().map { i, d in
+            var c = i == 0 ? e : Event(d, e.notes)
+            c.duration = d
+            let last = i == durations.count - 1
+            for n in c.notes.indices { c.notes[n].tied = !last || tieLast ? true : e.notes[n].tied }
+            return c
+        }
+    }
+
+    public static func rests(_ ticks: Int) -> [Event] { Duration.decompose(ticks).map { Event($0) } }
+}
