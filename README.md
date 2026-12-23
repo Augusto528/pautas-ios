@@ -51,7 +51,7 @@ Figuras e pausas de semibreve a fusa, acordes, colchetes e barras, pontos, acide
 | `App/` | App em SwiftUI, PencilKit e AVFoundation, com testes |
 | `Treino/` | Treino da rede de reconhecimento |
 
-- Núcleo, em Linux, Windows ou Mac: `cd PautasCore && swift test`
+- Núcleo, em Linux ou Mac: `cd PautasCore && swift test`
 - App, no Mac: abra `App/Pautas.xcodeproj` no Xcode 26. Sem Mac, a integração contínua do GitHub compila, testa num simulador de iPad e guarda as capturas de tela em cada pull request.
 - Nova versão: criar a tag `v1.1`, por exemplo, publica o `.ipa` em Releases.
 
