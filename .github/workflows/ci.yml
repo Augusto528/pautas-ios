@@ -71,10 +71,9 @@ jobs:
           path: /tmp/capturas
           if-no-files-found: ignore
 
-  # Cada versão nova em VERSAO, ao chegar à main, vira um Release.
+  # Cada versão nova em VERSAO é montada já no PR e, ao chegar à main, vira um Release.
   versao:
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
     outputs:
       nova: ${{ steps.v.outputs.nova }}
     steps:
@@ -106,6 +105,7 @@ jobs:
           cp -R /tmp/dd/Build/Products/Release-iphoneos/Pautas.app /tmp/ipa/Payload/
           cd /tmp/ipa && zip -qry Pautas.ipa Payload && ls -lh Pautas.ipa && lipo -archs Payload/Pautas.app/Pautas
       # Versões 0.x são de teste.
-      - run: gh release create "v$VERSAO" /tmp/ipa/Pautas.ipa --target "$GITHUB_SHA" --title "Pautas $VERSAO" --notes-file NOTAS.md $([[ $VERSAO == 0.* ]] && echo --prerelease)
+      - if: github.event_name == 'push'
+        run: gh release create "v$VERSAO" /tmp/ipa/Pautas.ipa --target "$GITHUB_SHA" --title "Pautas $VERSAO" --notes-file NOTAS.md $([[ $VERSAO == 0.* ]] && echo --prerelease)
         env:
           GH_TOKEN: ${{ github.token }}

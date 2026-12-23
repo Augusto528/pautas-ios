@@ -94,9 +94,10 @@ struct Engraver {
                 }
                 var clefLeft: [Int: CGFloat] = [:]
                 for c in staff.clefs ?? [] {
-                    let left = (lefts[c.tick] ?? 0) + (clefGlyph(c.clef).0.metrics.width * Self.smallClef + 0.4) * sp
+                    let width = CGFloat(clefGlyph(c.clef).0.metrics.width)
+                    let left: CGFloat = (lefts[c.tick] ?? 0) + (width * Self.smallClef + 0.4) * sp
                     let old = extents[c.tick] ?? (0, 0)
-                    extents[c.tick] = (max(old.left, left), old.right)
+                    extents[c.tick] = (left: max(old.left, left), right: old.right)
                     clefLeft[c.tick] = left
                 }
                 spec.clefLeft.append(clefLeft)
