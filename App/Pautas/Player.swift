@@ -25,8 +25,14 @@ final class Player {
         let center = NotificationCenter.default
         for name in [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange] {
             observers.append(
-                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.reset() }
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let source = (note.object as? AVAudioEngine).map(ObjectIdentifier.init)
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        // Outro motor, como o da exportação de áudio, não interrompe este.
+                        if let source, source != self.engine.map(ObjectIdentifier.init) { return }
+                        self.reset()
+                    }
                 })
         }
     }
@@ -77,6 +83,8 @@ final class Player {
     func stop() {
         timer?.invalidate()
         timer = nil
+        // O relógio da tela pode estar atrasado; a pausa vale onde a música está.
+        if let sequencer { tick = Int(sequencer.currentPositionInBeats * Double(ticksPerQuarter)) }
         sequencer?.stop()
         sequencer = nil
         isPlaying = false

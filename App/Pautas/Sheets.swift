@@ -83,6 +83,7 @@ struct MeasureView: View {
     @State private var bpm = 100.0
     @State private var tempoText = ""
     @State private var rehearsal = ""
+    @State private var newClef = false
 
     private var m: Int { editor.cursor.measure }
     private var info: MeasureInfo { editor.score.measures[m] }
@@ -113,9 +114,8 @@ struct MeasureView: View {
                     }
                     if editor.score.parts.indices.contains(editor.cursor.part) {
                         let c = editor.cursor
-                        Picker("Clave desta pauta", selection: .init(get: { editor.score.clef(part: c.part, staff: c.staff, measure: m) }, set: { k in editor.edit { $0.setClef(k, part: c.part, staff: c.staff, measure: m) } })) {
-                            ForEach(Clef.allCases, id: \.self) { Text($0.name).tag($0) }
-                        }
+                        LabeledContent("Clave no cursor", value: editor.score.clef(part: c.part, staff: c.staff, measure: m, tick: c.tick).name)
+                        Button("Mudar a clave a partir do cursor…") { newClef = true }
                     }
                     Toggle("Compasso incompleto (anacruse)", isOn: .init(get: { info.length != nil }, set: { on in
                         editor.edit { s in
@@ -149,6 +149,7 @@ struct MeasureView: View {
                         .onSubmit { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
                 }
             }
+            .sheet(isPresented: $newClef) { ClefView(editor: editor, at: editor.cursor) }
             .navigationTitle("Compasso \(m + 1)")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") {
                 if rehearsal != info.rehearsal ?? "" { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
@@ -263,12 +264,13 @@ struct HandwritingView: View {
                         }
                     }
                 } footer: { Text("Com o dedo ligado, use dois dedos para rolar a página.") }
-                Section("Minha caligrafia") {
-                    let groups = Dictionary(grouping: Handwriting.shared.samples, by: \.symbol)
-                    if groups.isEmpty { Text("Quando um traço não for reconhecido, diga o que ele é e o Pautas aprende.").foregroundStyle(.secondary) }
-                    ForEach(groups.keys.sorted { $0.name < $1.name }, id: \.self) { s in
-                        LabeledContent(s.name, value: "\(groups[s]!.count)").swipeActions { Button("Esquecer", role: .destructive) { Handwriting.shared.remove(s) } }
-                    }
+                Section {
+                    Toggle("Usar o que aprendeu com a minha letra", isOn: Bindable(Handwriting.shared).enabled)
+                    LabeledContent("Amostras guardadas", value: "\(Handwriting.shared.samples.count)")
+                } header: {
+                    Text("Minha letra")
+                } footer: {
+                    Text("Quando um traço não for reconhecido, diga o que ele é e o Pautas aprende. Para ensinar tudo de uma vez, use \"Treinar com minha letra\" na biblioteca.")
                 }
                 Section("Créditos") {
                     Text("Fonte musical Bravura, da Steinberg (SIL Open Font License). Sons: GeneralUser GS, de S. Christian Collins. Rede de reconhecimento treinada com o conjunto HOMUS, de J. Calvo-Zaragoza e J. Oncina.")

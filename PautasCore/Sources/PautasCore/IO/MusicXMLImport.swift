@@ -263,19 +263,15 @@ extension MusicXML {
             for c in n.all("clef") {
                 let s = (c.attributes["number"].flatMap(Int.init) ?? 1) - 1
                 guard s >= 0, s < score.parts[part].staves.count else { continue }
-                let clef: Clef
-                switch (c.text("sign"), c.text("line")) {
-                case ("G", _): clef = c.text("clef-octave-change") == "-1" ? .treble8vb : .treble
-                case ("F", _): clef = .bass
-                case ("C", "4"): clef = .tenor
-                case ("C", _): clef = .alto
-                case ("percussion", _): clef = .percussion
-                default: continue
+                guard let sign = c.text("sign").flatMap(Clef.Sign.init) else { continue }
+                let clef = Clef(sign, line: c.text("line").flatMap(Int.init), octave: c.text("clef-octave-change").flatMap(Int.init) ?? 0)
+                // Escrita depois da última nota, a clave já é do compasso seguinte.
+                let late = cursor >= score.capacity(at: m)
+                if !late {
+                    score.setClef(clef, part: part, staff: s, measure: m, tick: cursor)
+                } else if m + 1 < score.measures.count {
+                    score.setClef(clef, part: part, staff: s, measure: m + 1)
                 }
-                // Mudança de clave no meio do compasso passa para o seguinte. As alturas não mudam.
-                let target = cursor > 0 ? m + 1 : m
-                if cursor > 0 { warnings.insert("Mudanças de clave no meio do compasso foram movidas para a barra seguinte.") }
-                if target < score.measures.count { score.setClef(clef, part: part, staff: s, measure: target) }
             }
         }
 

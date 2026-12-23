@@ -91,6 +91,7 @@ private struct FolderView: View {
         .background(Color("Mesa"))
         .navigationTitle(title)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) { TrainingButton() }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Nova pasta", systemImage: "folder.badge.plus") {
                     name = ""

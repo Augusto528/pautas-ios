@@ -22,10 +22,12 @@ As partituras ficam no app Arquivos, em **No Meu iPad > Pautas**. Faça uma cóp
 ## Usar
 
 - **Escrever:** escolha o lápis na barra da esquerda e escreva sobre a pauta. Depois de uma pausa curta, os traços viram notação. Os que o app não entender ficam em laranja, e você pode dizer o que são para ele aprender a sua letra.
+- **Treinar com minha letra** (na biblioteca, área separada das partituras): copie as figuras pedidas, inclusive colcheias ligadas, acordes, pontos e pausas. Com umas três rodadas, o app ajusta o reconhecedor à sua letra dentro do próprio iPad e mostra quantas amostras acertava antes e quantas acerta depois. O botão para usar ou não o ajuste fica ali mesmo. "Exportar amostras" gera um arquivo sem o seu nome, que pode ser usado no treino geral.
 - **Rolar e ampliar:** um dedo rola, dois dedos ampliam. Em *Mais > Escrita à mão* dá para escrever também com o dedo.
 - **Editar:** toque numa nota para selecionar e arraste para cima ou para baixo para mudar a altura. Segure e arraste para selecionar uma área. A barra de baixo muda duração, acidentes, articulações, dinâmica, ligaduras, quiálteras e textos.
 - **Inserir sem escrever à mão:** a ferramenta *Inserir nota* coloca a figura escolhida onde você tocar.
 - **Borracha:** na barra lateral, ou com o toque duplo ou aperto do Apple Pencil.
+- **Claves, armaduras e fórmulas no meio da partitura:** escreva a clave em qualquer lugar do compasso, até entre duas notas. Tocar numa clave abre a alteração: tipo, linha da nota de referência, oitava e posição no compasso, ou remover. Tocar na armadura ou na fórmula abre as opções daquele compasso. As notas já escritas mantêm o som.
 - **Compasso:** o botão da régua muda fórmula, armadura, clave, andamento, barras, repetições e casas do compasso do cursor.
 - **Tocar:** botões no alto. No menu do metrônomo ficam a velocidade e a opção de tocar a partir do cursor.
 - **Teclado:** ⌘Z, ⇧⌘Z, ⌘C, ⌘X, ⌘V, ⌘A, espaço, setas e apagar.
@@ -34,7 +36,7 @@ Um compasso com fundo vermelho tem música demais, e com fundo laranja tem músi
 
 ### O que dá para escrever à mão
 
-Figuras e pausas de semibreve a fusa, acordes, colchetes e barras, pontos, acidentes, ligaduras, claves, fórmulas de compasso, barras de compasso, articulações, dinâmica e reguladores. Rabiscar por cima apaga. Quiálteras, textos e andamento são postos pelas ferramentas.
+Figuras e pausas de semibreve a fusa, acordes, colchetes e barras, pontos, acidentes, ligaduras, claves, armaduras de dois ou mais acidentes, fórmulas de compasso, barras de compasso, articulações, dinâmica e reguladores. Rabiscar por cima apaga. Quiálteras, textos e andamento são postos pelas ferramentas.
 
 ## Limites conhecidos
 

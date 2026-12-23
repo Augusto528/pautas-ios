@@ -107,6 +107,25 @@ import UIKit
     }
 
     /// Do traço no PencilKit até a nota na partitura e o arquivo salvo.
+    @Test func handwritingPersistsAndMigrates() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let dot = InkStroke([CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 2)])
+        try JSONEncoder().encode([InkTemplate(.sharp, [dot])]).write(to: folder.appending(path: "caligrafia.json"))
+        let first = Handwriting(folder: folder)
+        #expect(first.samples.map(\.symbol) == [.sharp])
+        first.add(InkSample(exercise: InkExercise.all[0], strokes: [dot]))
+        await first.refit()
+        let second = Handwriting(folder: folder)
+        #expect(second.samples == first.samples)
+        #expect(second.fit?.total == 2)
+        second.removeAll()
+        #expect(Handwriting(folder: folder).samples.isEmpty)
+        try Data("quebrado".utf8).write(to: second.url)
+        #expect(Handwriting(folder: folder).samples.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("pautas-amostras-") })
+    }
+
     @Test func inkBecomesNotation() async throws {
         let e = try editor(Score(title: "Tinta", instruments: [Instrument.with(id: "violin")], measureCount: 4))
         let view = ScoreCanvasView(editor: e)

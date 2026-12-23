@@ -26,6 +26,16 @@ final class InterfaceTests: XCTestCase {
         start(.landscapeLeft)
         shot("1-editor-paisagem")
         app.buttons["Selecionar"].firstMatch.tap()
+        // A clave do violino abre a tela de alteração.
+        point(0.222, 0.384).tap()
+        XCTAssert(app.navigationBars["Alterar clave"].waitForExistence(timeout: 5), "Tocar na clave devia abrir a alteração")
+        app.segmentedControls.buttons["Dó"].tap()
+        shot("16-clave")
+        app.buttons["Aplicar"].tap()
+        sleep(1)
+        shot("17-clave-trocada")
+        XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled)
+        app.buttons["Desfazer"].firstMatch.tap()
         // Do meio dos acordes do piano até antes do começo do violino.
         point(0.55, 0.62).press(forDuration: 0.6, thenDragTo: point(0.26, 0.34))
         shot("2-selecao")
@@ -53,6 +63,27 @@ final class InterfaceTests: XCTestCase {
         shot("7-exportar")
     }
 
+    /// Escreve um risco como semibreve no treino guiado, confere que foi guardado e apaga.
+    private func train() {
+        app.buttons["Treinar com minha letra"].firstMatch.tap()
+        XCTAssert(app.buttons["Começar o treino"].waitForExistence(timeout: 5))
+        shot("12-treino")
+        app.buttons["Começar o treino"].tap()
+        XCTAssert(app.buttons["Guardar amostra"].waitForExistence(timeout: 5))
+        let paper = app.descendants(matching: .any)["Pauta para escrever"].firstMatch
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).press(forDuration: 0.05, thenDragTo: paper.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.55)))
+        shot("13-treino-escrita")
+        app.buttons["Guardar amostra"].tap()
+        XCTAssert(app.navigationBars["1 amostra"].waitForExistence(timeout: 5))
+        shot("14-treino-proxima")
+        app.buttons["Concluir"].tap()
+        XCTAssert(app.buttons["Continuar o treino"].waitForExistence(timeout: 5))
+        XCTAssert(app.staticTexts["Ajustado à sua letra"].waitForExistence(timeout: 60))
+        shot("15-treino-ajustado")
+        app.buttons["Pronto"].firstMatch.tap()
+        XCTAssert(app.buttons["Nova partitura"].waitForExistence(timeout: 5))
+    }
+
     func testFingerWriting() {
         start(.portrait, finger: true)
         XCTAssertFalse(app.buttons["Desfazer"].firstMatch.isEnabled)
@@ -65,6 +96,7 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Nova partitura"].waitForExistence(timeout: 10))
         sleep(2)
         shot("9-biblioteca")
+        train()
         app.buttons["Nova partitura"].firstMatch.tap()
         XCTAssert(app.buttons["Criar"].waitForExistence(timeout: 5))
         shot("10-nova")

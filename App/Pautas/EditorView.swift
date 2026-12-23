@@ -14,7 +14,7 @@ struct EditorView: View {
     @State private var text = ""
 
     enum SheetKind: String, Identifiable {
-        case parts, measure, info, versions, handwriting
+        case parts, measure, info, versions, handwriting, clef
         var id: String { rawValue }
     }
     enum TextKind: String, Identifiable {
@@ -46,10 +46,16 @@ struct EditorView: View {
             switch kind {
             case .parts: PartsView(editor: editor)
             case .measure: MeasureView(editor: editor)
+            case .clef: if let c = editor.tappedClef { ClefView(editor: editor, box: c) }
             case .info: InfoView(editor: editor)
             case .versions: VersionsView(editor: editor)
             case .handwriting: HandwritingView(fingerDraws: $fingerDraws, delay: $delay)
             }
+        }
+        .onChange(of: editor.request) {
+            guard let r = editor.request else { return }
+            sheet = r == .clef ? .clef : .measure
+            editor.request = nil
         }
         .sheet(item: $export) { ShareSheet(items: $0.urls) }
         .alert(textField?.rawValue ?? "", isPresented: .init(get: { textField != nil }, set: { if !$0 { textField = nil } }), presenting: textField) { kind in

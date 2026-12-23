@@ -23,9 +23,16 @@ struct InkUnit: Sendable {
 struct InkClassifier: Sendable {
     private let templates: [(symbol: InkSymbol, cloud: PointCloud, user: Bool)]
 
-    init(user: [InkTemplate] = []) {
-        templates = InkTemplates.builtIn.map { ($0.symbol, PointCloud($0.strokes), false) } + user.map { ($0.symbol, PointCloud($0.strokes), true) }
+    private let net: SymbolNet
+    private let hollowBias: CGFloat
+
+    init(_ profile: InkProfile = InkProfile()) {
+        templates = InkTemplates.builtIn.map { ($0.symbol, PointCloud($0.strokes), false) } + profile.templates.map { ($0.symbol, PointCloud($0.strokes), true) }
+        net = profile.head.map(SymbolNet.shared.with) ?? .shared
+        hollowBias = profile.hollow
     }
+
+    private func hollowness(_ s: [InkStroke], _ b: CGRect) -> CGFloat { PautasCore.hollowness(s, b) - hollowBias }
 
     private struct Candidate {
         var cost: CGFloat
@@ -147,7 +154,7 @@ struct InkClassifier: Sendable {
         }
         guard !hasHead else { return best }
         let cloud = PointCloud(s)
-        let network = SymbolNet.shared.probabilities(s)
+        let network = net.probabilities(s)
         var support: [InkSymbol: CGFloat] = [:]
         for (p, symbol) in zip(network, SymbolNet.symbols) { if let symbol { support[symbol] = CGFloat(p) } }
 

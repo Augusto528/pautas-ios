@@ -24,12 +24,12 @@ struct SymbolNet: Sendable {
     static let shared = SymbolNet()
 
     private static let size = 32
-    private struct Layer: Sendable {
+    struct Layer: Codable, Sendable {
         var weights: [Float]
         var bias: [Float]
     }
     private let convolutions: [Layer]
-    private let dense: [Layer]
+    private var dense: [Layer]
 
     private init() {
         // O arquivo vai dentro do app; faltar é erro de montagem, não de uso.
@@ -50,7 +50,52 @@ struct SymbolNet: Sendable {
     }
 
     /// Probabilidade de cada classe para um grupo de traços, em espaços de pauta.
-    func probabilities(_ strokes: [InkStroke]) -> [Float] {
+    func probabilities(_ strokes: [InkStroke]) -> [Float] { SymbolNet.softmax(SymbolNet.multiply(features(strokes), dense[1])) }
+
+    private static func softmax(_ x: [Float]) -> [Float] {
+        let top = x.max()!
+        let e = x.map { exp($0 - top) }
+        let sum = e.reduce(0, +)
+        return e.map { $0 / sum }
+    }
+
+    func with(_ head: Layer) -> SymbolNet {
+        var n = self
+        n.dense[1] = head
+        return n
+    }
+
+    /// Recalcula só a última camada para os exemplos, sem deixá-la se afastar muito da original.
+    /// `others` são traços que não formam um símbolo: neles a resposta original deve ficar como era, senão a rede passa a ver símbolos em tudo.
+    func fitted(to samples: [(name: String, strokes: [InkStroke])], others: [[InkStroke]]) -> Layer? {
+        var data = samples.compactMap { s in
+            SymbolNet.classes.firstIndex(of: s.name).map { y in (x: features(s.strokes), target: SymbolNet.classes.indices.map { $0 == y ? Float(1) : 0 }) }
+        }
+        guard !data.isEmpty else { return nil }
+        data += others.map { (features($0), probabilities($0)) }
+        let original = dense[1]
+        var layer = original
+        let n = original.bias.count
+        let energy = 1 + data.reduce(Float(0)) { $0 + $1.x.reduce(0) { $0 + $1 * $1 } } / Float(data.count)
+        let pull = 0.01 * energy
+        let step = 1 / (0.5 * energy + pull)
+        for _ in 0..<150 {
+            var weights = zip(layer.weights, original.weights).map { pull * ($0 - $1) }
+            var bias = zip(layer.bias, original.bias).map { pull * ($0 - $1) }
+            for d in data {
+                var error = SymbolNet.softmax(SymbolNet.multiply(d.x, layer))
+                for k in 0..<n { error[k] = (error[k] - d.target[k]) / Float(data.count) }
+                for i in d.x.indices where d.x[i] != 0 { for k in 0..<n { weights[i * n + k] += d.x[i] * error[k] } }
+                for k in 0..<n { bias[k] += error[k] }
+            }
+            for i in weights.indices { layer.weights[i] -= step * weights[i] }
+            for k in 0..<n { layer.bias[k] -= step * bias[k] }
+        }
+        return layer
+    }
+
+    /// O que a rede enxerga antes de decidir a classe.
+    private func features(_ strokes: [InkStroke]) -> [Float] {
         let (image, extra) = SymbolNet.raster(strokes)
         var x = image
         var side = SymbolNet.size
@@ -61,12 +106,7 @@ struct SymbolNet: Sendable {
             channels = c.bias.count
         }
         x += extra
-        x = SymbolNet.multiply(x, dense[0]).map { max(0, $0) }
-        x = SymbolNet.multiply(x, dense[1])
-        let top = x.max()!
-        let e = x.map { exp($0 - top) }
-        let sum = e.reduce(0, +)
-        return e.map { $0 / sum }
+        return SymbolNet.multiply(x, dense[0]).map { max(0, $0) }
     }
 
     private static func multiply(_ x: [Float], _ l: Layer) -> [Float] {

@@ -319,7 +319,7 @@ extension Score {
             for s in parts[p].staves.indices {
                 if next < measures.count {
                     let c = clef(part: p, staff: s, measure: next)
-                    let previous = range.lowerBound > 0 ? clef(part: p, staff: s, measure: range.lowerBound - 1) : nil
+                    let previous = range.lowerBound > 0 ? clef(part: p, staff: s, measure: range.lowerBound - 1, tick: .max) : nil
                     parts[p].staves[s][next].clef = c == previous ? nil : c
                 }
                 parts[p].staves[s].removeSubrange(range)
@@ -344,6 +344,9 @@ extension Score {
         }
         for p in parts.indices {
             for s in parts[p].staves.indices {
+                let clefs = parts[p].staves[s][measure].clefs ?? []
+                parts[p].staves[s][measure].clefs = nil
+                for c in clefs { setClef(c.clef, part: p, staff: s, measure: c.tick < tick ? measure : measure + 1, tick: c.tick < tick ? c.tick : c.tick - tick) }
                 for v in parts[p].staves[s][measure].voices.indices {
                     var onset = 0
                     let voice = parts[p].staves[s][measure].voices[v]
@@ -393,11 +396,36 @@ extension Score {
                 }
             }
         }
+        // As claves acompanham a música que mudou de compasso.
+        var clefs: [(p: Int, s: Int, at: Int, clef: Clef)] = []
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                var start = 0
+                for m in measure..<end {
+                    if m > measure, let c = parts[p].staves[s][m].clef {
+                        clefs.append((p, s, start, c))
+                        parts[p].staves[s][m].clef = nil
+                    }
+                    clefs += (parts[p].staves[s][m].clefs ?? []).map { (p, s, start + $0.tick, $0.clef) }
+                    parts[p].staves[s][m].clefs = nil
+                    start += capacity(at: m)
+                }
+            }
+        }
         measures[measure].time = new
         for m in measure..<end { measures[m].length = nil }
         let longest = streams.map { $0.events.reduce(0) { $0 + $1.ticks } }.max() ?? 0
         let needed = (longest + new.ticks - 1) / new.ticks
-        if needed > end - measure { insertMeasures(needed - (end - measure), at: end) }
+        let newEnd = max(end, measure + needed)
+        if newEnd > end { insertMeasures(newEnd - end, at: end) }
+        for c in clefs {
+            let m = measure + c.at / new.ticks
+            if m < newEnd {
+                setClef(c.clef, part: c.p, staff: c.s, measure: m, tick: c.at % new.ticks)
+            } else if newEnd < measures.count, parts[c.p].staves[c.s][newEnd].clef == nil {
+                setClef(c.clef, part: c.p, staff: c.s, measure: newEnd)
+            }
+        }
         for s in streams {
             overwrite(part: s.p, staff: s.s, voice: s.v, measure: measure, offset: 0, with: s.events)
             // Compassos só de pausas voltam a ser vazios.
@@ -407,9 +435,26 @@ extension Score {
         }
     }
 
-    public mutating func setClef(_ clef: Clef, part: Int, staff: Int, measure: Int) {
-        let previous = measure > 0 ? self.clef(part: part, staff: staff, measure: measure - 1) : nil
-        parts[part].staves[staff][measure].clef = clef == previous ? nil : clef
+    /// Clave nova a partir de um instante. As notas mantêm a altura e mudam de lugar na pauta.
+    public mutating func setClef(_ clef: Clef, part: Int, staff: Int, measure: Int, tick: Int = 0) {
+        removeClef(part: part, staff: staff, measure: measure, tick: tick)
+        if tick == 0 {
+            let previous = measure > 0 ? self.clef(part: part, staff: staff, measure: measure - 1, tick: .max) : nil
+            parts[part].staves[staff][measure].clef = clef == previous ? nil : clef
+        } else if self.clef(part: part, staff: staff, measure: measure, tick: tick) != clef {
+            let all = (parts[part].staves[staff][measure].clefs ?? []) + [ClefChange(tick: tick, clef: clef)]
+            parts[part].staves[staff][measure].clefs = all.sorted { $0.tick < $1.tick }
+        }
+    }
+
+    /// Volta a valer a clave anterior. A primeira da partitura não pode ser tirada.
+    public mutating func removeClef(part: Int, staff: Int, measure: Int, tick: Int) {
+        if tick == 0 {
+            if measure > 0 { parts[part].staves[staff][measure].clef = nil }
+        } else {
+            let left = parts[part].staves[staff][measure].clefs?.filter { $0.tick != tick }
+            parts[part].staves[staff][measure].clefs = left?.isEmpty == false ? left : nil
+        }
     }
 
     public mutating func setKey(_ key: KeySignature, at measure: Int) {

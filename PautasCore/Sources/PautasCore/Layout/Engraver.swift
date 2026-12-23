@@ -12,6 +12,8 @@ struct Engraver {
 
     private let margin: CGFloat = 36
     private let headWidth: CGFloat = 1.18
+    /// A cabeça da semibreve é bem mais larga que as outras.
+    private func headWidth(_ e: Event) -> CGFloat { e.duration.value == .whole ? CGFloat(Glyph.noteheadWhole.metrics.width) : headWidth }
     private let lanes: [(part: Int, staff: Int)]
     private var measures: [MeasureSpec] = []
     /// Onde cada evento termina uma ligadura ou regulador, para achar o alvo pelo id.
@@ -35,6 +37,8 @@ struct Engraver {
         var systemHeader = Header()  // no começo do sistema
         var ticks = 0
         var clefs: [Clef] = []
+        /// Por pauta e instante: quanto a clave do meio do compasso fica à esquerda da coluna.
+        var clefLeft: [[Int: CGFloat]] = []
         var keys: [KeySignature] = []
         var accidentals: [[UUID: [Int?]]] = []
         var trailing: CGFloat = 0
@@ -75,6 +79,7 @@ struct Engraver {
                 let shown = score.shownAccidentals(part: lane.part, staff: lane.staff, measure: m)
                 spec.accidentals.append(shown)
                 let staff = score.parts[lane.part].staves[lane.staff][m]
+                var lefts: [Int: CGFloat] = [:]
                 for v in staff.voices.indices {
                     var t = 0
                     for e in staff.voices[v] {
@@ -82,10 +87,20 @@ struct Engraver {
                         let x = extent(e, clef: clefs[k], accidentals: shown[e.id] ?? [], second: v == 1 && twoVoices(lane, m))
                         let old = extents[t] ?? (0, 0)
                         extents[t] = (max(old.left, x.left), max(old.right, x.right))
+                        lefts[t] = max(lefts[t] ?? 0, x.left)
                         t += e.ticks
                     }
                     ticks = max(ticks, t)
                 }
+                var clefLeft: [Int: CGFloat] = [:]
+                for c in staff.clefs ?? [] {
+                    let left = (lefts[c.tick] ?? 0) + (clefGlyph(c.clef).0.metrics.width * Self.smallClef + 0.4) * sp
+                    let old = extents[c.tick] ?? (0, 0)
+                    extents[c.tick] = (max(old.left, left), old.right)
+                    clefLeft[c.tick] = left
+                }
+                spec.clefLeft.append(clefLeft)
+                if let c = staff.clefs?.last { clefs[k] = c.clef }
             }
             spec.ticks = ticks
             spec.columns = extents.keys.sorted()
@@ -112,14 +127,46 @@ struct Engraver {
         }
     }
 
+    private static let smallClef: CGFloat = 0.8
+
+    private func clefGlyph(_ c: Clef) -> (Glyph, Int) {
+        let position = 2 * (c.line - 1)
+        switch c.sign {
+        case .g: return (c.octave < 0 ? .gClef8vb : .gClef, position)
+        case .f: return (.fClef, position)
+        case .c: return (.cClef, position)
+        case .percussion: return (.percussionClef, position)
+        }
+    }
+
+    private func drawClef(_ pen: inout StaffPen, _ c: Clef, k: Int, m: Int, tick: Int, x: CGFloat, scale: CGFloat) {
+        let (g, position) = clefGlyph(c)
+        let top = y(position) - CGFloat(g.metrics.top) * sp * scale
+        let bottom = y(position) - CGFloat(g.metrics.bottom) * sp * scale
+        pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x, y: y(position)), scale: scale)))
+        pen.cover(top)
+        pen.cover(bottom)
+        if c.octave != 0, g != .gClef8vb {
+            // Oito pequeno, acima ou abaixo da clave.
+            let at = c.octave > 0 ? top - 0.15 * sp : bottom + 1.1 * sp
+            pen.items.append(DrawItem(op: .glyph(.tuplet8, CGPoint(x: x + 0.9 * sp * scale, y: at), scale: 0.65)))
+            pen.cover(at - sp)
+            pen.cover(at)
+        }
+        pen.clefs.append(
+            ClefBox(
+                part: lanes[k].part, staff: lanes[k].staff, measure: m, tick: tick, clef: c,
+                rect: CGRect(x: x, y: top, width: CGFloat(g.metrics.width) * sp * scale, height: bottom - top)))
+    }
+
     private func extent(_ e: Event, clef: Clef, accidentals: [Int?], second: Bool) -> (left: CGFloat, right: CGFloat) {
         if e.isRest {
             return (0, CGFloat(restGlyph(e.duration.value).metrics.width) * sp + CGFloat(e.duration.dots) * 0.6 * sp)
         }
         let columns = accidentalColumns(e, accidentals)
         let left = columns.isEmpty ? 0 : (columns.map { $0.x + 1.2 }.max()! - 0.9) * sp + 0.3 * sp
-        var right = headWidth * sp
-        if hasSeconds(e) { right += headWidth * sp }
+        var right = headWidth(e) * sp
+        if hasSeconds(e) { right += headWidth(e) * sp }
         if second { right += 0.4 * sp }
         if e.duration.dots > 0 { right += (0.4 + 0.55 * CGFloat(e.duration.dots)) * sp }
         if e.duration.value.flags > 0 { right += 0.5 * sp }
@@ -284,6 +331,8 @@ struct Engraver {
         b.bottom += y
         for i in b.staves.indices { b.staves[i].top += y }
         for i in b.events.indices { b.events[i].shift(y) }
+        for i in b.clefs.indices { b.clefs[i].rect.origin.y += y }
+        for i in b.signatures.indices { b.signatures[i].rect.origin.y += y }
         for i in b.imbalances.indices { b.imbalances[i].rect.origin.y += y }
         page.systems.append(b)
     }
@@ -330,6 +379,12 @@ struct Engraver {
                 return i
             }
             system.box.staves.append(StaffBox(part: lanes[k].part, staff: lanes[k].staff, top: y))
+            system.box.clefs += pen.clefs.map { c in
+                var c = c
+                c.rect.origin.y += y
+                return c
+            }
+            system.box.signatures += pen.signatures.map { ($0.measure, $0.rect.offsetBy(dx: 0, dy: y)) }
             system.box.events += pen.events.map { e in
                 var e = e
                 e.shift(y)
@@ -448,6 +503,8 @@ struct Engraver {
     private struct StaffPen {
         var items: [DrawItem] = []
         var events: [EventBox] = []
+        var clefs: [ClefBox] = []
+        var signatures: [(measure: Int, rect: CGRect)] = []
         var minY: CGFloat = 0
         var maxY: CGFloat = 0
 
@@ -495,6 +552,11 @@ struct Engraver {
             let box = boxes[i]
             drawHeader(&pen, k: k, m: m, header: headers[i], x: box.x0, first: i == 0)
 
+            for c in staff[m].clefs ?? [] {
+                guard let column = box.columns.first(where: { $0.tick == c.tick }) else { continue }
+                drawClef(&pen, c.clef, k: k, m: m, tick: c.tick, x: column.x - (spec.clefLeft[k][c.tick] ?? 0), scale: Self.smallClef)
+            }
+
             let two = twoVoices(lane, m)
             for v in staff[m].voices.indices {
                 let voice = staff[m].voices[v]
@@ -506,7 +568,7 @@ struct Engraver {
                     }
                     continue
                 }
-                var placed = place(voice, lane, m, v, spec: spec, box: box, clef: spec.clefs[k], two: two)
+                var placed = place(voice, lane, m, v, spec: spec, box: box, start: spec.clefs[k], two: two)
                 let beams = beamGroups(placed, m)
                 for g in beams { layoutBeam(&placed, g) }
                 for g in beams { drawBeam(&pen, placed, g) }
@@ -532,19 +594,9 @@ struct Engraver {
         let lane = lanes[k]
         let clef = measures[m].clefs[k]
         if let cx = h.clefX, first || score.parts[lane.part].staves[lane.staff][m].clef != nil {
-            let (g, position): (Glyph, Int) =
-                switch clef {
-                case .treble: (.gClef, 2)
-                case .treble8vb: (.gClef8vb, 2)
-                case .bass: (.fClef, 6)
-                case .alto: (.cClef, 4)
-                case .tenor: (.cClef, 6)
-                case .percussion: (.percussionClef, 4)
-                }
-            pen.items.append(DrawItem(op: .glyph(g, CGPoint(x: x + cx, y: y(position)), scale: first ? 1 : 0.8)))
-            pen.cover(y(position) - CGFloat(g.metrics.top) * sp)
-            pen.cover(y(position) - CGFloat(g.metrics.bottom) * sp)
+            drawClef(&pen, clef, k: k, m: m, tick: 0, x: x + cx, scale: first ? 1 : Self.smallClef)
         }
+        if let from = h.keyX ?? h.timeX { pen.signatures.append((m, CGRect(x: x + from, y: 0, width: (h.repeatX ?? h.width) - from, height: 4 * sp))) }
         if let kx = h.keyX, clef != .percussion {
             let old = m > 0 && !first ? score.writtenKey(part: lane.part, measure: m - 1) : nil
             for (i, (g, position)) in keyGlyphs(measures[m].keys[k], old: old, clef).enumerated() {
@@ -569,7 +621,7 @@ struct Engraver {
     }
 
     private func place(
-        _ voice: [Event], _ lane: (part: Int, staff: Int), _ m: Int, _ v: Int, spec: MeasureSpec, box: MeasureBox, clef: Clef, two: Bool
+        _ voice: [Event], _ lane: (part: Int, staff: Int), _ m: Int, _ v: Int, spec: MeasureSpec, box: MeasureBox, start: Clef, two: Bool
     ) -> [Placed] {
         var t = 0
         let other = two ? score.parts[lane.part].staves[lane.staff][m].voices[1 - v] : []
@@ -579,7 +631,9 @@ struct Engraver {
             otherOnsets[u] = e
             u += e.ticks
         }
+        let clefs = score.parts[lane.part].staves[lane.staff][m].clefs ?? []
         return voice.enumerated().map { i, e in
+            let clef = clefs.last { $0.tick <= t }?.clef ?? start
             let positions = e.notes.map { $0.pitch.step - clef.bottomLineStep }
             let extremes = (positions.first ?? 4) + (positions.last ?? 4)
             var x = box.columns.first { $0.tick == t }?.x ?? box.contentX
@@ -723,21 +777,22 @@ struct Engraver {
         let hasStem = value.hasStem
         if hasStem, p.tip == nil { p.tip = naturalTip(p) }
         let displaced = displacedHeads(p)
-        var headRight = p.x + headWidth * sp
+        let wide = headWidth(e)
+        var headRight = p.x + wide * sp
         for (i, position) in p.positions.enumerated() {
-            let x = p.x + displaced[i] * (headWidth - 0.08) * sp
-            headRight = max(headRight, x + headWidth * sp)
+            let x = p.x + displaced[i] * (wide - 0.08) * sp
+            headRight = max(headRight, x + wide * sp)
             let step = e.notes[i].pitch.step
             let glyph: Glyph =
                 instrument.usesCross(e.notes[i].pitch) ? .noteheadX : value == .whole ? .noteheadWhole : value == .half ? .noteheadHalf : .noteheadBlack
             // Linhas suplementares antes da cabeça.
-            for l in stride(from: -2, through: position, by: -2) { ledger(&pen, x, l, id) }
-            for l in stride(from: 10, through: position, by: 2) { ledger(&pen, x, l, id) }
+            for l in stride(from: -2, through: position, by: -2) { ledger(&pen, x, l, id, wide) }
+            for l in stride(from: 10, through: position, by: 2) { ledger(&pen, x, l, id, wide) }
             add(.glyph(glyph, CGPoint(x: x, y: y(position)), scale: 1), step: step)
         }
         for a in accidentalColumns(e, accidentals) {
             let g: Glyph = [-2: .doubleFlat, -1: .flat, 0: .natural, 1: .sharp, 2: .doubleSharp][a.alter]!
-            let extra = displaced.contains(-1) ? headWidth : 0
+            let extra = displaced.contains(-1) ? wide : 0
             add(.glyph(g, CGPoint(x: p.x - (a.x + extra) * sp, y: y(p.positions[a.note])), scale: 1), step: e.notes[a.note].pitch.step)
         }
         var dotted = Set<Int>()
@@ -768,10 +823,10 @@ struct Engraver {
         pen.cover(p.bottom)
     }
 
-    private func ledger(_ pen: inout StaffPen, _ x: CGFloat, _ position: Int, _ id: UUID) {
+    private func ledger(_ pen: inout StaffPen, _ x: CGFloat, _ position: Int, _ id: UUID, _ width: CGFloat) {
         pen.items.append(
             DrawItem(
-                op: .line(CGPoint(x: x - 0.35 * sp, y: y(position)), CGPoint(x: x + (headWidth + 0.35) * sp, y: y(position)), width: 0.16 * sp),
+                op: .line(CGPoint(x: x - 0.35 * sp, y: y(position)), CGPoint(x: x + (width + 0.35) * sp, y: y(position)), width: 0.16 * sp),
                 event: id))
     }
 
@@ -790,9 +845,9 @@ struct Engraver {
         let heads = zip(p.positions, displaced).enumerated().map { i, h in
             EventBox.Head(
                 step: p.event.notes[i].pitch.step,
-                rect: CGRect(x: p.x + h.1 * headWidth * sp, y: y(h.0) - 0.5 * sp, width: headWidth * sp, height: sp))
+                rect: CGRect(x: p.x + h.1 * headWidth(p.event) * sp, y: y(h.0) - 0.5 * sp, width: headWidth(p.event) * sp, height: sp))
         }
-        let width = p.event.isRest ? CGFloat(restGlyph(p.event.duration.value).metrics.width) : headWidth
+        let width = p.event.isRest ? CGFloat(restGlyph(p.event.duration.value).metrics.width) : headWidth(p.event)
         return EventBox(
             id: p.event.id, location: p.location, tick: p.tick, ticks: p.event.ticks,
             rect: CGRect(x: p.x, y: p.top, width: width * sp, height: max(sp, p.bottom - p.top)), heads: heads, stemUp: p.up,
