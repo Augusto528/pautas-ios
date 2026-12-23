@@ -129,6 +129,7 @@ private struct StaffJob {
         if units.contains(where: { $0.symbol.digit != nil && onStaff($0) }), timeSignature(units) == nil {
             units = classifier.classify(strokes, allowDigitsOnStaff: false).units
         }
+        separateDots(&units)
         var used = Set<Int>()  // traços aproveitados
         func use(_ u: InkUnit) { used.formUnion(u.sources) }
         func of(_ s: InkSymbol...) -> [InkUnit] { units.filter { s.contains($0.symbol) } }
@@ -148,10 +149,15 @@ private struct StaffJob {
         }
 
         // 2. Rabisco apaga o que cobre.
-        for u in of(.scribble) {
+        for k in units.indices where units[k].symbol == .scribble {
+            let u = units[k]
             let area = u.bounds.insetBy(dx: 0.1, dy: 0.1)
             let hit = items.filter { i in i.isRest ? area.intersects(restBounds(i)) : i.heads.contains { area.intersects($0.bounds.insetBy(dx: 0.25, dy: 0.15)) } }
-            guard !hit.isEmpty else { continue }
+            guard !hit.isEmpty else {
+                // Sem nada embaixo e do tamanho de uma cabeça, é uma cabeça preenchida em ziguezague.
+                if u.bounds.width < 2.9, u.bounds.height < 2.3 { units[k].symbol = .filledHead }
+                continue
+            }
             result.score.delete(Set(hit.map(\.id)))
             items = items.compactMap { i in
                 guard let l = result.score.location(of: i.id) else { return nil }
@@ -380,6 +386,25 @@ private struct StaffJob {
         result.symbols += units.filter { used.isSuperset(of: $0.sources) }.map(\.symbol)
         // Traço que só foi aproveitado em parte também conta como usado.
         result.leftover += original.indices.filter { !used.contains($0) }.map { original[$0] }
+    }
+
+    /// Um borrão pequeno é ponto quando acompanha uma cabeça maior, e cabeça quando é o que a haste tem.
+    private func separateDots(_ units: inout [InkUnit]) {
+        func size(_ r: CGRect) -> CGFloat { max(r.width, r.height) }
+        let blobs = units.indices.filter { [.filledHead, .openHead, .dot].contains(units[$0].symbol) }
+        let heads = blobs.map { units[$0].bounds } + items.flatMap { $0.heads.map(\.bounds) }
+        let stems = units.filter { $0.symbol == .stem }
+        for i in blobs where size(units[i].bounds) < 0.85 {
+            let b = units[i].bounds
+            let larger = heads.filter { size($0) > 1.35 * size(b) }
+            let follows = larger.contains { h in b.midX - h.maxX > -0.15 && b.midX - h.maxX < 1.6 && abs(b.midY - h.midY) < 0.85 }
+            if units[i].symbol == .dot {
+                let owned = stems.contains { s in touches(s, b) && !larger.contains { touches(s, $0) } }
+                if size(b) > 0.4, !follows, owned { units[i].symbol = .filledHead }
+            } else if follows {
+                units[i].symbol = .dot
+            }
+        }
     }
 
     // MARK: Relações espaciais

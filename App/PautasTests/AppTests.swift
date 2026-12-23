@@ -1,0 +1,137 @@
+import AVFoundation
+import PDFKit
+import PautasCore
+import PencilKit
+import Testing
+import UIKit
+
+@testable import Pautas
+
+@MainActor struct AppTests {
+    private func score(_ ids: [String] = ["violin", "piano"]) -> Score {
+        var s = Score(title: "Teste", instruments: ids.map(Instrument.with), measureCount: 2, tempo: Tempo(bpm: 240))
+        s.parts[0].staves[0][0].voices[0] = ["C", "E", "G", "B"].map { Event(PautasCore.Duration(.quarter), pitches: [Pitch($0, 5)]) }
+        return s
+    }
+
+    private func editor(_ s: Score) throws -> Editor {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = ProjectStore(root: root)
+        return try Editor(url: store.create(s, in: root), store: store)
+    }
+
+    private func peak(_ url: URL) throws -> Float {
+        let file = try AVAudioFile(forReading: url)
+        let b = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: b)
+        let p = try #require(b.floatChannelData)[0]
+        return (0..<Int(b.frameLength)).reduce(0) { max($0, abs(p[$1])) }
+    }
+
+    @Test func fontsAndSounds() {
+        #expect(UIFont(name: "Bravura", size: 20) != nil)
+        #expect(Bundle.main.url(forResource: "GeneralUser-GS", withExtension: "sf2") != nil)
+    }
+
+    /// Todos os instrumentos existem no banco de sons.
+    @Test func everyInstrumentLoads() throws {
+        for i in Instrument.all { #expect(throws: Never.self) { try SoundRack(instruments: [i], click: false) } }
+    }
+
+    @Test func wavHasSoundAndRespectsMute() throws {
+        let url = URL.temporaryDirectory.appending(path: "a.wav")
+        try AudioExport.wav(score(), to: url)
+        let loud = try peak(url)
+        #expect(loud > 0.02 && loud <= 1)
+        var s = score()
+        s.parts[0].muted = true
+        try AudioExport.wav(s, to: url)
+        let silent = try peak(url)
+        #expect(silent < 0.001)
+    }
+
+    /// Cada faixa do MIDI precisa cair no sampler da sua parte.
+    @Test func sequencerTracks() throws {
+        let rack = try SoundRack(instruments: score().parts.map(\.instrument), click: true)
+        let q = AVAudioSequencer(audioEngine: rack.engine)
+        try q.load(from: MIDIFile.export(score(), metronome: true), options: [])
+        #expect(q.tracks.count == 3)
+        // Só o violino toca. As outras faixas são o piano vazio e o metrônomo de dois compassos.
+        #expect(q.tracks[0].lengthInBeats > 0)
+    }
+
+    @Test func playbackAdvancesAndPauses() async throws {
+        let e = try editor(score())
+        e.togglePlay()
+        #expect(e.player.error == nil)
+        #expect(e.player.isPlaying)
+        try await Task.sleep(for: .seconds(1))
+        e.togglePlay()
+        let t = e.player.tick
+        #expect(t > ticksPerQuarter && !e.player.isPlaying)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.player.tick == t)
+    }
+
+    @Test func pdfPages() throws {
+        let s = Score(title: "Longa", instruments: Ensemble.all.last!.instruments, measureCount: 40)
+        let pdf = try #require(PDFDocument(data: ScoreRenderer.pdf(s)))
+        #expect(pdf.pageCount == ScoreLayout(s).pages.count)
+        #expect(pdf.string?.contains("Longa") == true)
+        #expect(PDFDocument(data: ScoreRenderer.pdf(s, parts: [0]))!.pageCount < pdf.pageCount)
+    }
+
+    /// Do traço no PencilKit até a nota na partitura e o arquivo salvo.
+    @Test func inkBecomesNotation() async throws {
+        let e = try editor(Score(title: "Tinta", instruments: [Instrument.with(id: "violin")], measureCount: 4))
+        let view = ScoreCanvasView(editor: e)
+        view.delay = 0.1
+        view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        view.show(revision: e.revision, selection: [], step: nil, tool: .pen, ink: [:], cursor: e.cursor)
+        view.layoutIfNeeded()
+        let canvas = try #require(find(PKCanvasView.self, in: view))
+        // Cabeça preenchida e haste, no meio do segundo compasso, terceira linha da pauta.
+        let page = e.layout.pages[0]
+        let m = page.systems[0].measures[1]
+        let space = e.layout.space
+        let c = CGPoint(x: m.x(at: 0) + 3 * space, y: page.systems[0].staves[0].top + 2 * space)
+        var points: [CGPoint] = (0..<40).map { i in
+            let a = Double(i) * 0.63
+            let r = 0.15 + 0.4 * Double(i) / 40
+            return CGPoint(x: c.x + space * r * 1.2 * cos(a), y: c.y + space * r * 0.8 * sin(a))
+        }
+        points += (0..<20).map { CGPoint(x: c.x + 0.6 * space, y: c.y - Double($0) * space * 0.18) }
+        let content = try #require(canvas.superview?.subviews.first)
+        let stroke = PKStroke(
+            ink: PKInk(.pen, color: .black),
+            path: PKStrokePath(
+                controlPoints: points.enumerated().map {
+                    PKStrokePoint(location: canvas.convert(CGPoint(x: $1.x + 18, y: $1.y + 18), from: content), timeOffset: Double($0) * 0.01, size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+                }, creationDate: Date()))
+        canvas.drawing = PKDrawing(strokes: [stroke])
+        try await Task.sleep(for: .seconds(1))
+        let events = e.score.parts[0].staves[0][1].voices[0]
+        let note = try #require(events.first { !$0.isRest }, "pendente: \(e.pendingInk)")
+        #expect(note.duration.value == .quarter)
+        #expect(note.notes[0].pitch == Pitch("B", 4))
+        #expect(canvas.drawing.strokes.isEmpty)
+        e.undo()
+        let undone = e.score.parts[0].staves[0][1].voices[0].allSatisfy(\.isRest)
+        #expect(undone)
+        e.redo()
+        e.saveNow()
+        let saved = try e.store.load(e.url)
+        #expect(saved == e.score)
+    }
+
+    private func find<T: UIView>(_ type: T.Type, in v: UIView) -> T? { v as? T ?? v.subviews.lazy.compactMap { self.find(type, in: $0) }.first }
+
+    /// Arquivo .mxl compactado de verdade, feito com `zip`.
+    @Test func compressedMusicXML() throws {
+        let data = try #require(Data(base64Encoded: MXLSample.base64))
+        let s = try MusicXML.importScore(CompressedMusicXML.extract(data), fallbackTitle: "x").score
+        #expect(s.parts[0].staves[0][0].voices[0].first?.notes.first?.pitch == Pitch("G", 4))
+        #expect(throws: (any Error).self) { try CompressedMusicXML.extract(data.prefix(60)) }
+    }
+}

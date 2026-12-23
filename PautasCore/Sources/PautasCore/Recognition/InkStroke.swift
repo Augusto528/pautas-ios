@@ -1,7 +1,10 @@
 import Foundation
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
 
 /// Um traço da caneta. No reconhecimento, em espaços de pauta com y = 0 na linha superior.
-public struct InkStroke: Codable, Hashable, Sendable {
+public struct InkStroke: Codable, Equatable, Sendable {
     public var points: [CGPoint]
 
     public init(_ points: [CGPoint]) { self.points = points }
@@ -57,6 +60,17 @@ public struct InkStroke: Codable, Hashable, Sendable {
         let low = offsets.min()!
         let high = offsets.max()!
         return abs(low) > high ? (low, high < 0.15 * -low) : (high, -low < 0.15 * high)
+    }
+
+    /// Pernas quase retas com viradas bruscas. Uma espiral curva o tempo todo.
+    var isZigzag: Bool {
+        let p = resampled(64)
+        let bent = (2..<p.count).count { i in
+            let a = CGPoint(x: p[i - 1].x - p[i - 2].x, y: p[i - 1].y - p[i - 2].y)
+            let b = CGPoint(x: p[i].x - p[i - 1].x, y: p[i].y - p[i - 1].y)
+            return abs(atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)) > 0.2
+        }
+        return bent < 31
     }
 
     /// Mudanças bruscas de sentido horizontal ou vertical, usadas para achar rabiscos.

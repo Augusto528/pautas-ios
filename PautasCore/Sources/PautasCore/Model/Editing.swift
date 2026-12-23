@@ -11,6 +11,7 @@ extension Score {
     }
 
     /// Nota no meio do compasso vira pausa, para não deslocar as seguintes. No fim, some.
+    /// Pausas não escolhidas ficam onde estão.
     public mutating func delete(_ ids: Set<UUID>) {
         for p in parts.indices {
             for s in parts[p].staves.indices {
@@ -18,13 +19,15 @@ extension Score {
                     for v in parts[p].staves[s][m].voices.indices {
                         var voice = parts[p].staves[s][m].voices[v]
                         guard voice.contains(where: { ids.contains($0.id) }) else { continue }
+                        while let last = voice.last, ids.contains(last.id), last.duration.tuplet == nil { voice.removeLast() }
                         voice = voice.compactMap { e in
                             guard ids.contains(e.id) else { return e }
                             // Dentro de uma quiáltera a pausa preserva o grupo.
                             return e.isRest && e.duration.tuplet == nil ? nil : Event(e.duration)
                         }
-                        while voice.last?.isRest == true, voice.last?.duration.tuplet == nil { voice.removeLast() }
-                        if voice.allSatisfy(\.isRest) { voice = [] }
+                        // Quiáltera que ficou só com pausas não tem mais o que preservar.
+                        let silent = Set(voice.compactMap(\.duration.tuplet?.id)).subtracting(voice.filter { !$0.isRest }.compactMap(\.duration.tuplet?.id))
+                        voice.removeAll { $0.duration.tuplet.map { silent.contains($0.id) } ?? false }
                         parts[p].staves[s][m].voices[v] = voice
                     }
                 }

@@ -3,7 +3,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,3 +19,93 @@ jobs:
       - uses: actions/checkout@v5
       - run: swift --version && swift test -c release -Xswiftc -enable-testing
         working-directory: PautasCore
+
+  app:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DESTINO: platform=iOS Simulator,name=iPad de teste
+    steps:
+      - uses: actions/checkout@v5
+      - name: Escolher Xcode e criar o iPad
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"
+          xcodebuild -version
+          TIPO=$(xcrun simctl list devicetypes | grep -E 'iPad Pro.*13-inch' | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          SISTEMA=$(xcrun simctl list runtimes | grep -E '^iOS' | tail -1 | sed -E 's/.* - (com.*)$/\1/')
+          echo "$TIPO $SISTEMA"
+          xcrun simctl create "iPad de teste" "$TIPO" "$SISTEMA"
+          xcrun simctl boot "iPad de teste"
+      - name: Compilar
+        working-directory: App
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 || {
+            grep -E "error:|fatal" /tmp/build.log | sort -u | head -80; tail -20 /tmp/build.log; exit 1; }
+          grep -E "warning:.*swift|\.swift.*warning:" /tmp/build.log | sort -u | head -40 || true
+      - name: Testar
+        working-directory: App
+        run: |
+          xcodebuild test-without-building -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult > /tmp/test.log 2>&1 && S=0 || S=$?
+          grep -E "✘|✔|error:|Test Case|TEST|↳|Fatal|crash" /tmp/test.log | tail -120 || true
+          exit $S
+      - name: Capturas
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/capturas || exit 0
+          # Cópias pequenas no registro, para quem só tem acesso à API do GitHub.
+          python3 - <<'FIM'
+          import json, subprocess, base64
+          for t in json.load(open('/tmp/capturas/manifest.json')):
+              for a in t['attachments']:
+                  f = '/tmp/capturas/' + a['exportedFileName']
+                  if not f.endswith('.png'): continue
+                  subprocess.run(['sips', '-Z', '1100', '-s', 'format', 'jpeg', '-s', 'formatOptions', '45', f, '--out', '/tmp/c.jpg'], capture_output=True, check=True)
+                  d = base64.b64encode(open('/tmp/c.jpg', 'rb').read()).decode()
+                  for i in range(0, len(d), 4000): print('CAPTURA', a['suggestedHumanReadableName'].replace(' ', '-'), d[i:i + 4000])
+          FIM
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: capturas
+          path: /tmp/capturas
+          if-no-files-found: ignore
+
+  # Cada versão nova em VERSAO, ao chegar à main, vira um Release.
+  versao:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    outputs:
+      nova: ${{ steps.v.outputs.nova }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: gh release view "v$(cat VERSAO)" >/dev/null 2>&1 || echo "nova=$(cat VERSAO)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  instalavel:
+    runs-on: macos-26
+    timeout-minutes: 40
+    needs: [nucleo, versao]
+    if: needs.versao.outputs.nova != ''
+    permissions:
+      contents: write
+    env:
+      VERSAO: ${{ needs.versao.outputs.nova }}
+    steps:
+      - uses: actions/checkout@v5
+      # Sem conta paga da Apple não há como assinar aqui. Quem instala assina com o próprio Apple ID.
+      - name: Gerar o .ipa sem assinatura
+        working-directory: App
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild build -scheme Pautas -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$VERSAO" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" -quiet
+          mkdir -p /tmp/ipa/Payload
+          cp -R /tmp/dd/Build/Products/Release-iphoneos/Pautas.app /tmp/ipa/Payload/
+          cd /tmp/ipa && zip -qry Pautas.ipa Payload && ls -lh Pautas.ipa && lipo -archs Payload/Pautas.app/Pautas
+      # Versões 0.x são de teste.
+      - run: gh release create "v$VERSAO" /tmp/ipa/Pautas.ipa --target "$GITHUB_SHA" --title "Pautas $VERSAO" --notes-file NOTAS.md $([[ $VERSAO == 0.* ]] && echo --prerelease)
+        env:
+          GH_TOKEN: ${{ github.token }}

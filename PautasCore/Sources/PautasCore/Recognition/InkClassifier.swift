@@ -34,6 +34,8 @@ struct InkClassifier: Sendable {
 
     /// Custo de deixar um traço sem significado. Limita o quanto uma forma pode diferir do modelo.
     private static let unknownCost: CGFloat = 1
+    /// Muita gente escreve cabeças com quase o dobro do espaço entre as linhas.
+    private static let largestHead = CGSize(width: 2.9, height: 2.3)
 
     func classify(_ strokes: [InkStroke], allowDigitsOnStaff: Bool = true) -> (units: [InkUnit], unknown: [Int]) {
         let n = strokes.count
@@ -76,6 +78,12 @@ struct InkClassifier: Sendable {
         return true
     }
 
+    /// Passadas sobre a mesma cabeça têm quase o mesmo centro. Cabeças vizinhas de um acorde, não.
+    private func isOneHead(_ s: [InkStroke], _ b: CGRect) -> Bool {
+        if b.width < 2, b.height < 1.4 { return true }
+        return b.width < Self.largestHead.width && b.height < Self.largestHead.height && s.allSatisfy { abs($0.bounds.midY - b.midY) < 0.2 * b.height }
+    }
+
     /// Haste encostada em uma cabeça vizinha pertence à nota, não a um acidente ou clave.
     private func takesStem(_ s: [InkStroke], beside neighbours: [InkStroke]) -> Bool {
         neighbours.contains { n in
@@ -98,7 +106,7 @@ struct InkClassifier: Sendable {
         }
         if s.count == 2, let wedge = twoLineWedge(s) { offer(0.3, [InkUnit(wedge, s, sources: sources)]) }
         // Duas passadas para encher a mesma cabeça.
-        if s.count <= 4, s.count > 1, b.width < 2, b.height < 1.4, b.width > 0.5, s.reduce(0, { $0 + $1.length }) / (b.width + b.height) > 2 {
+        if s.count <= 4, s.count > 1, b.width > 0.5, isOneHead(s, b), s.reduce(0, { $0 + $1.length }) / (b.width + b.height) > 2 {
             offer(0.3, [InkUnit(isFlat(b) ? .barRest : .filledHead, s, sources: sources)])
         }
 
@@ -106,7 +114,7 @@ struct InkClassifier: Sendable {
         // Uma cabeça preenchida nunca é pedaço de clave, pausa ou número.
         let hasHead = s.count > 1 && s.contains { k in
             let b = k.bounds
-            return b.width > 0.7 && b.height > 0.5 && b.height < 1.4 && b.width < 2 && k.length / (b.width + b.height) > 2.6
+            return b.width > 0.7 && b.height > 0.5 && b.height < Self.largestHead.height && b.width < Self.largestHead.width && k.length / (b.width + b.height) > 2.6
         }
         guard !hasHead else { return best }
         let cloud = PointCloud(s)
@@ -146,7 +154,7 @@ struct InkClassifier: Sendable {
         case .time22, .time24, .time34, .time44, .time38, .time68, .time98, .time128: return !offStaff && b.height > 2.5
         case .accent: return b.width < 2.4 && (b.midY <= 0.8 || b.midY >= 3.2)
         case .marcato, .upBow, .downBow, .fermata, .trill: return b.midY <= 0.8 || b.midY >= 3.2
-        case .filledHead, .openHead: return b.width < 2.2 && b.height < 1.6
+        case .filledHead, .openHead: return b.width < Self.largestHead.width && b.height < Self.largestHead.height
         case .flag: return count == 1
         case .flat: return count < 3 && b.height < 3.4
         case .dot: return max(b.width, b.height) < 0.7
@@ -166,15 +174,16 @@ struct InkClassifier: Sendable {
         let length = s.length
         let size = max(w, h)
         let straight = s.straightness
-        if size < 0.5, length < 1.4 { return [(.dot, 0.1)] }
+        // Toque, bolinha ou rabisco miúdo. Quem monta a música decide se é ponto ou cabeça de quem escreve pequeno.
+        if size < 0.65, length < 5 { return [(.dot, 0.1)] }
 
         var out: [(InkSymbol, CGFloat)] = []
         let density = length / max(0.1, w + h)
         let gap = hypot(s.points.last!.x - s.points[0].x, s.points.last!.y - s.points[0].y)
 
-        if w > 1.9 || h > 1.9, s.reversals >= 5, density > 1.8 { return [(.scribble, 0.02)] }
+        if w > 1.9 || h > 1.9, s.reversals >= 5, density > 1.8, s.isZigzag { return [(.scribble, 0.02)] }
 
-        if w >= 0.5, w <= 2.1, h <= 1.5 {
+        if w >= 0.5, w <= Self.largestHead.width, h <= Self.largestHead.height {
             if density > 2.05, h >= 0.25 {
                 out.append((isFlat(b) ? .barRest : .filledHead, density > 2.6 ? 0.1 : 0.25))
             } else if density > 1.15, gap < 0.5 * size, h >= 0.45, h / w > 0.35 {
@@ -250,7 +259,7 @@ struct InkClassifier: Sendable {
             let joint = atStart ? stem.points.first! : stem.points.last!
             let goesUp = atStart ? stem.points.last!.y < joint.y : stem.points.first!.y < joint.y
             let options = geometric(k).filter { $0.0 == .filledHead || $0.0 == .openHead }
-            if let head = options.min(by: { $0.1 < $1.1 })?.0, k.bounds.width < 2, k.length > 1.1 || heads == 0 {
+            if let head = options.min(by: { $0.1 < $1.1 })?.0, k.bounds.width < Self.largestHead.width, k.length > 1.1 || heads == 0 {
                 // Haste para cima com a cabeça à direita é um bemol.
                 if goesUp, k.bounds.midX > stemX + 0.25 { return nil }
                 heads += 1

@@ -94,6 +94,8 @@ public struct SystemBox: Sendable {
 public struct PageLayout: Sendable {
     public var items: [DrawItem] = []
     public var systems: [SystemBox] = []
+
+    public init() {}
 }
 
 public struct ScoreLayout: Sendable {

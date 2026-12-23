@@ -1,0 +1,490 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C9F9D7DD806CF4122041837A /* PautasCore in Frameworks */ = {
+			isa = PBXBuildFile;
+			productRef = C483F6CE851C9ECD9FB835FF /* PautasCore */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		26A6EB6C88CAB7C48537EFB3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7F3537D1C1A95618E56CA6F5;
+			remoteInfo = Pautas;
+		};
+		46E15DD754E61E03DE7D040A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7F3537D1C1A95618E56CA6F5;
+			remoteInfo = Pautas;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		707A1B8AA6F495C9BF6658C2 /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		DAE8A07FF3764387456EE689 /* Pautas.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Pautas.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		E0F97A71991105217993A9B5 /* PautasTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PautasTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5BFD46C54410AC6454CEFD51 /* PautasUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PautasUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		503E93BE8DAE6D26B969636E /* Pautas */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Pautas;
+			sourceTree = "<group>";
+		};
+		FB89C2E628F119FCF44E15C3 /* PautasTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PautasTests;
+			sourceTree = "<group>";
+		};
+		FF68797F2286D98D9899B610 /* PautasUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PautasUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7FED8C92EBFED909DC35FB09 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C9F9D7DD806CF4122041837A /* PautasCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1EC96C9312A629DBAB7E9758 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		22F7E026B91F954FEAAECA1C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		86024CAD1E83101D97359D73 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DAE8A07FF3764387456EE689,
+				E0F97A71991105217993A9B5,
+				5BFD46C54410AC6454CEFD51,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FAD58DE7366495DB4650CFEF /* Main */ = {
+			isa = PBXGroup;
+			children = (
+				503E93BE8DAE6D26B969636E,
+				FB89C2E628F119FCF44E15C3,
+				FF68797F2286D98D9899B610,
+				707A1B8AA6F495C9BF6658C2,
+				86024CAD1E83101D97359D73,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7F3537D1C1A95618E56CA6F5 /* Pautas */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 230483DE4F4823EC8B837207;
+			buildPhases = (
+				5A2D65995161312C30BBB0D4 /* Sources */,
+				7FED8C92EBFED909DC35FB09 /* Frameworks */,
+				3CCB9D8F34229585CE9AADEB /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				503E93BE8DAE6D26B969636E /* Pautas */,
+			);
+			name = Pautas;
+			packageProductDependencies = (
+				C483F6CE851C9ECD9FB835FF /* PautasCore */,
+			);
+			productName = Pautas;
+			productReference = DAE8A07FF3764387456EE689 /* Pautas.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9390CDD1114D345E6FFCA160 /* PautasTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 477ECCBB31944E1D513B2F64;
+			buildPhases = (
+				D785A97338F619D4627F72AB /* Sources */,
+				1EC96C9312A629DBAB7E9758 /* Frameworks */,
+				C52E2E9A6DA34CB05259B5EF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1D363473A850F8960B47AD68 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				FB89C2E628F119FCF44E15C3 /* PautasTests */,
+			);
+			name = PautasTests;
+			packageProductDependencies = (
+			);
+			productName = PautasTests;
+			productReference = E0F97A71991105217993A9B5 /* PautasTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		D61C3B0CE901573862C39B73 /* PautasUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0273D5F614C165AC856D1276;
+			buildPhases = (
+				BFA8D3840CE8D01C2EAE2CFD /* Sources */,
+				22F7E026B91F954FEAAECA1C /* Frameworks */,
+				4135F27FAC93B85A419FBD33 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				577CE808B5A09E2BD9F2BA17 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				FF68797F2286D98D9899B610 /* PautasUITests */,
+			);
+			name = PautasUITests;
+			packageProductDependencies = (
+			);
+			productName = PautasUITests;
+			productReference = 5BFD46C54410AC6454CEFD51 /* PautasUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4DC844ABCCFC0D132D087C1C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					9390CDD1114D345E6FFCA160 = { TestTargetID = 7F3537D1C1A95618E56CA6F5; };
+					D61C3B0CE901573862C39B73 = { TestTargetID = 7F3537D1C1A95618E56CA6F5; };
+				};
+			};
+			buildConfigurationList = 161747EC4DC9F55F17601955;
+			developmentRegion = "pt-BR";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"pt-BR",
+				Base,
+			);
+			mainGroup = FAD58DE7366495DB4650CFEF;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				351325A660B25474456AF5C9,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 86024CAD1E83101D97359D73;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7F3537D1C1A95618E56CA6F5,
+				9390CDD1114D345E6FFCA160,
+				D61C3B0CE901573862C39B73,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		3CCB9D8F34229585CE9AADEB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C52E2E9A6DA34CB05259B5EF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4135F27FAC93B85A419FBD33 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5A2D65995161312C30BBB0D4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D785A97338F619D4627F72AB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BFA8D3840CE8D01C2EAE2CFD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1D363473A850F8960B47AD68 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7F3537D1C1A95618E56CA6F5 /* Pautas */;
+			targetProxy = 26A6EB6C88CAB7C48537EFB3 /* PBXContainerItemProxy */;
+		};
+		577CE808B5A09E2BD9F2BA17 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7F3537D1C1A95618E56CA6F5 /* Pautas */;
+			targetProxy = 46E15DD754E61E03DE7D040A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1FCE7704DA613C0EC3F2B19B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pautas.ipad;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		4E27F50966FAC101FF1EACDA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pautas.ipad;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		F230782059E3BF193B716DBF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pautas.ipad.testes;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pautas.app/Pautas";
+			};
+			name = Debug;
+		};
+		55F9CFCC7D9D1B84FBBF7D17 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pautas.ipad.testes;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pautas.app/Pautas";
+			};
+			name = Release;
+		};
+		4F27F060EE134C3F68FFAA8E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pautas.ipad.interface;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = Pautas;
+			};
+			name = Debug;
+		};
+		7271429A8D15A6E332A9AD88 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pautas.ipad.interface;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = Pautas;
+			};
+			name = Release;
+		};
+		A603905470E2A5B8C13E96B5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		B8E7B465DF7C5979DC731D06 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		230483DE4F4823EC8B837207 /* Pautas */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1FCE7704DA613C0EC3F2B19B /* Debug */,
+				4E27F50966FAC101FF1EACDA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		477ECCBB31944E1D513B2F64 /* PautasTests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F230782059E3BF193B716DBF /* Debug */,
+				55F9CFCC7D9D1B84FBBF7D17 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0273D5F614C165AC856D1276 /* PautasUITests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4F27F060EE134C3F68FFAA8E /* Debug */,
+				7271429A8D15A6E332A9AD88 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		161747EC4DC9F55F17601955 /* Pautas */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A603905470E2A5B8C13E96B5,
+				B8E7B465DF7C5979DC731D06,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		351325A660B25474456AF5C9 /* PautasCore */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../PautasCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C483F6CE851C9ECD9FB835FF /* PautasCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PautasCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 4DC844ABCCFC0D132D087C1C /* Project object */;
+}

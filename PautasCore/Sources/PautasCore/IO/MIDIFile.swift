@@ -13,6 +13,11 @@ public enum ImportError: LocalizedError, Equatable {
 public struct Imported: Sendable {
     public var score: Score
     public var warnings: [String]
+
+    public init(score: Score, warnings: [String]) {
+        self.score = score
+        self.warnings = warnings
+    }
 }
 
 public enum MIDIFile {

@@ -1,3 +1,62 @@
 # Pautas
 
-App de partitura para iPad, com escrita à mão pelo Apple Pencil.
+App de partitura para iPad. Você escreve com o Apple Pencil e o Pautas transforma os traços em notação musical editável, que pode ser tocada, impressa e exportada. Funciona sem internet.
+
+Requer iPadOS 18 ou mais novo.
+
+## Instalar pelo Windows, sem Mac
+
+O arquivo `Pautas.ipa` fica na página de [Releases](https://github.com/Augusto528/pautas-ios/releases). Ele não é assinado, porque isso exige uma conta paga da Apple. O programa Sideloadly assina com o seu Apple ID na hora de instalar.
+
+1. No PC, instale as versões **web** do [iTunes](https://www.apple.com/itunes/download/win64) e do iCloud. O link do iCloud está na página do Sideloadly. Se já tiver as versões da Microsoft Store, desinstale antes.
+2. Baixe o [Sideloadly](https://sideloadly.io) somente do site oficial e instale.
+3. Ligue o iPad ao PC com o cabo, desbloqueie e toque em **Confiar**.
+4. Arraste o `Pautas.ipa` para o Sideloadly, escolha o iPad, informe o Apple ID e clique em **Start**. Se preferir, use um Apple ID secundário.
+5. No iPad, abra **Ajustes > Geral > VPN e Gerenciamento de Dispositivo**, toque no seu Apple ID e em **Confiar**.
+6. Em **Ajustes > Privacidade e Segurança > Modo de Desenvolvedor**, ligue a chave e reinicie. Essa opção pode aparecer só depois da primeira instalação.
+
+Com Apple ID gratuito o app **para de abrir depois de 7 dias**. Instale de novo por cima, com o mesmo Apple ID e sem apagar o app, e as partituras continuam lá. O Sideloadly também renova sozinho quando o PC está ligado e encontra o iPad. Uma conta paga da Apple (US$ 99 por ano) estende o prazo para um ano e permite usar o TestFlight.
+
+As partituras ficam no app Arquivos, em **No Meu iPad > Pautas**. Faça uma cópia antes de desinstalar.
+
+## Usar
+
+- **Escrever:** escolha o lápis na barra da esquerda e escreva sobre a pauta. Depois de uma pausa curta, os traços viram notação. Os que o app não entender ficam em laranja, e você pode dizer o que são para ele aprender a sua letra.
+- **Rolar e ampliar:** um dedo rola, dois dedos ampliam. Em *Mais > Escrita à mão* dá para escrever também com o dedo.
+- **Editar:** toque numa nota para selecionar e arraste para cima ou para baixo para mudar a altura. Segure e arraste para selecionar uma área. A barra de baixo muda duração, acidentes, articulações, dinâmica, ligaduras, quiálteras e textos.
+- **Inserir sem escrever à mão:** a ferramenta *Inserir nota* coloca a figura escolhida onde você tocar.
+- **Borracha:** na barra lateral, ou com o toque duplo ou aperto do Apple Pencil.
+- **Compasso:** o botão da régua muda fórmula, armadura, clave, andamento, barras, repetições e casas do compasso do cursor.
+- **Tocar:** botões no alto. No menu do metrônomo ficam a velocidade e a opção de tocar a partir do cursor.
+- **Teclado:** ⌘Z, ⇧⌘Z, ⌘C, ⌘X, ⌘V, ⌘A, espaço, setas e apagar.
+
+Um compasso com fundo vermelho tem música demais, e com fundo laranja tem música de menos.
+
+### O que dá para escrever à mão
+
+Figuras e pausas de semibreve a fusa, acordes, colchetes e barras, pontos, acidentes, ligaduras, claves, fórmulas de compasso, barras de compasso, articulações, dinâmica e reguladores. Rabiscar por cima apaga. Quiálteras, textos e andamento são postos pelas ferramentas.
+
+## Limites conhecidos
+
+- O reconhecimento foi testado com traços simulados por programa, **não com um Apple Pencil de verdade**. Espere erros no começo. Ensinar os traços que falharem ajuda.
+- Até duas vozes por pauta. Não há apojaturas, letra de música, cifras nem fórmulas de compasso aditivas.
+- Os sons vêm de um banco SoundFont. São amostras de instrumentos reais, mas não têm as articulações de uma biblioteca orquestral profissional.
+- Importar MIDI exige adivinhar o ritmo, então confira o resultado. MusicXML é o formato mais fiel para trocar partituras com outros programas.
+
+## Desenvolver
+
+| Pasta | Conteúdo |
+|---|---|
+| `PautasCore/` | Pacote Swift sem interface: modelo, edição, diagramação, reconhecimento, MIDI, MusicXML e projetos |
+| `App/` | App em SwiftUI, PencilKit e AVFoundation, com testes |
+| `Treino/` | Treino da rede de reconhecimento |
+
+- Núcleo, em Linux ou Mac: `cd PautasCore && swift test`
+- App, no Mac: abra `App/Pautas.xcodeproj` no Xcode 26. Sem Mac, a integração contínua do GitHub compila, testa num simulador de iPad e guarda as capturas de tela em cada pull request.
+- Nova versão: mude o número em `VERSAO` e as notas em `NOTAS.md`. Ao chegar à `main`, o `.ipa` é publicado em Releases.
+
+## Licenças de terceiros
+
+- Fonte musical Bravura: SIL Open Font License, em `App/Pautas/Fontes`.
+- Sons GeneralUser GS, de S. Christian Collins: uso livre em programas. O autor avisa que não pode garantir a origem de cada amostra. Texto em `App/Pautas/Sons`.
+- A rede de reconhecimento foi treinada com o conjunto HOMUS, que **não declara licença**. Esclareça isso com os autores antes de vender o app. Detalhes em `Treino/LEIAME.md`.

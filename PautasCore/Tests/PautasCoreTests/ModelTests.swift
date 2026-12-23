@@ -26,6 +26,14 @@ extension Score {
 }
 
 @Suite struct ModelTests {
+    @Test func deletingRestKeepsTheOthers() {
+        var s = violin([(0..<4).map { _ in Event(Duration(.quarter)) }, []])
+        s.delete([s.bar(0)[1].id])
+        #expect(s.bar(0).count == 3)
+        s.delete([s.bar(0)[2].id])
+        #expect(s.bar(0).count == 2)
+    }
+
     @Test func durations() {
         #expect(Duration(.quarter).ticks == q)
         #expect(Duration(.half, dots: 1).ticks == 3 * q)
@@ -77,7 +85,7 @@ extension Score {
         s.delete([s.bar(0)[1].id])
         #expect(s.shape == [["C4", "r4", "E4"]])
         s.delete([s.bar(0)[2].id])
-        #expect(s.shape == [["C4"]])
+        #expect(s.shape == [["C4", "r4"]])
     }
 
     @Test func tiesNeedSamePitch() {

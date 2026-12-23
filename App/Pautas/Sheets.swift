@@ -1,0 +1,282 @@
+import PautasCore
+import SwiftUI
+
+/// Instrumentos: ordem, volume, mudo e solo.
+struct PartsView: View {
+    let editor: Editor
+    @Environment(\.dismiss) private var dismiss
+    @State private var removing: Int?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(editor.score.parts.enumerated()), id: \.element.id) { i, part in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            TextField("Nome", text: bind(i, \.name)).font(.headline)
+                            TextField("Abreviação", text: bind(i, \.abbreviation)).frame(width: 90).foregroundStyle(.secondary)
+                            Menu(part.instrument.name) {
+                                ForEach(Instrument.Family.allCases, id: \.self) { f in
+                                    Menu(f.rawValue) { ForEach(Instrument.all.filter { $0.family == f }) { n in Button(n.name) { editor.edit { $0.setInstrument(n, part: i) } } } }
+                                }
+                            }
+                        }
+                        HStack(spacing: 14) {
+                            Toggle("Mudo", isOn: bind(i, \.muted)).toggleStyle(.button)
+                            Toggle("Solo", isOn: bind(i, \.solo)).toggleStyle(.button)
+                            MixSlider(label: "Volume", icon: "speaker.wave.2", value: part.volume, range: 0...1) { v in editor.edit { $0.parts[i].volume = v } }
+                            MixSlider(label: "Panorama", icon: "arrow.left.and.right", value: part.pan, range: -1...1) { v in editor.edit { $0.parts[i].pan = v } }
+                                .frame(width: 170)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .swipeActions { if editor.score.parts.count > 1 { Button("Remover", role: .destructive) { removing = i } } }
+                }
+                .onMove { from, to in editor.edit { $0.parts.move(fromOffsets: from, toOffset: to) } }
+                InstrumentMenu(label: "Adicionar instrumento") { i in editor.edit { $0.addPart(i) } }
+            }
+            .navigationTitle("Instrumentos")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } }
+            }
+            .confirmationDialog(
+                "Remover este instrumento e a sua música?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing
+            ) { i in Button("Remover", role: .destructive) { editor.edit { $0.parts.remove(at: i) } } }
+        }
+        .presentationSizing(.page)
+    }
+
+    private func bind<T>(_ i: Int, _ key: WritableKeyPath<Part, T>) -> Binding<T> {
+        Binding(
+            // A lista pode encolher enquanto o campo ainda existe.
+            get: { editor.score.parts[min(i, editor.score.parts.count - 1)][keyPath: key] },
+            set: { v in editor.edit { if $0.parts.indices.contains(i) { $0.parts[i][keyPath: key] = v } } })
+    }
+}
+
+/// Grava só ao soltar, para o arrasto não encher o histórico de desfazer.
+private struct MixSlider: View {
+    let label: String
+    let icon: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let commit: (Double) -> Void
+    @State private var current = 0.0
+
+    var body: some View {
+        HStack {
+            Image(systemName: icon).foregroundStyle(.secondary)
+            Slider(value: $current, in: range) { editing in if !editing { commit(current) } }.accessibilityLabel(label)
+        }
+        .onAppear { current = value }
+        .onChange(of: value) { current = value }
+    }
+}
+
+/// Tudo o que vale para o compasso do cursor.
+struct MeasureView: View {
+    let editor: Editor
+    @Environment(\.dismiss) private var dismiss
+    @State private var beats = 4
+    @State private var unit = 4
+    @State private var bpm = 100.0
+    @State private var tempoText = ""
+    @State private var rehearsal = ""
+
+    private var m: Int { editor.cursor.measure }
+    private var info: MeasureInfo { editor.score.measures[m] }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Compassos") {
+                    Button("Selecionar notas do compasso") {
+                        editor.selectMeasure()
+                        dismiss()
+                    }
+                    Button("Colar aqui") {
+                        editor.paste()
+                        dismiss()
+                    }
+                    Button("Inserir compasso antes") { editor.edit { $0.insertMeasures(1, at: m) } }
+                    Button("Inserir compasso depois") { editor.edit { $0.insertMeasures(1, at: m + 1) } }
+                    Button("Acrescentar 8 no fim") { editor.edit { $0.appendMeasures(8) } }
+                    Button("Apagar compasso", role: .destructive) { editor.edit { $0.deleteMeasures(m...m) } }
+                }
+                Section("Fórmula e armadura") {
+                    TimePicker(beats: $beats, unit: $unit)
+                    Button("Aplicar fórmula") { editor.edit { $0.setTime(TimeSignature(beats, unit), at: m) } }
+                        .disabled(editor.score.time(at: m) == TimeSignature(beats, unit))
+                    Picker("Armadura", selection: .init(get: { editor.score.key(at: m).fifths }, set: { k in editor.edit { $0.setKey(KeySignature(k), at: m) } })) {
+                        ForEach(-7...7, id: \.self) { Text(KeySignature($0).name).tag($0) }
+                    }
+                    if editor.score.parts.indices.contains(editor.cursor.part) {
+                        let c = editor.cursor
+                        Picker("Clave desta pauta", selection: .init(get: { editor.score.clef(part: c.part, staff: c.staff, measure: m) }, set: { k in editor.edit { $0.setClef(k, part: c.part, staff: c.staff, measure: m) } })) {
+                            ForEach(Clef.allCases, id: \.self) { Text($0.name).tag($0) }
+                        }
+                    }
+                    Toggle("Compasso incompleto (anacruse)", isOn: .init(get: { info.length != nil }, set: { on in
+                        editor.edit { s in
+                            let used = s.parts.flatMap(\.staves).flatMap { [$0[m].ticks(voice: 0), $0[m].ticks(voice: 1)] }.max() ?? 0
+                            s.measures[m].length = on ? max(ticksPerQuarter / 2, used) : nil
+                        }
+                    }))
+                }
+                Section("Andamento") {
+                    Stepper("Semínima = \(Int(bpm))", value: $bpm, in: 20...300)
+                    TextField("Indicação (Allegro, Lento...)", text: $tempoText)
+                    Button("Aplicar andamento") { editor.edit { $0.measures[m].tempo = Tempo(bpm: bpm, text: tempoText.isEmpty ? nil : tempoText) } }
+                    if m > 0, info.tempo != nil { Button("Remover andamento", role: .destructive) { editor.edit { $0.measures[m].tempo = nil } } }
+                }
+                Section("Barras e repetição") {
+                    Picker("Barra final", selection: bind(\.barline)) {
+                        Text("Simples").tag(Barline?.none)
+                        Text("Dupla").tag(Barline?.some(.double))
+                        Text("Final").tag(Barline?.some(.final))
+                    }
+                    Toggle("Começa repetição", isOn: .init(get: { info.repeatStart == true }, set: { on in editor.edit { $0.measures[m].repeatStart = on ? true : nil } }))
+                    Picker("Termina repetição", selection: bind(\.repeatEnd)) {
+                        Text("Não").tag(Int?.none)
+                        ForEach(2...4, id: \.self) { Text("Tocar \($0) vezes").tag(Int?.some($0)) }
+                    }
+                    Picker("Casa", selection: bind(\.ending)) {
+                        Text("Nenhuma").tag([Int]?.none)
+                        ForEach(1...4, id: \.self) { Text("\($0)ª").tag([Int]?.some([$0])) }
+                    }
+                    TextField("Letra de ensaio", text: $rehearsal)
+                        .onSubmit { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
+                }
+            }
+            .navigationTitle("Compasso \(m + 1)")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") {
+                if rehearsal != info.rehearsal ?? "" { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
+                dismiss()
+            } } }
+            .onAppear {
+                let t = editor.score.time(at: m)
+                beats = t.beats
+                unit = t.unit
+                let tempo = editor.score.measures[...m].last { $0.tempo != nil }?.tempo
+                bpm = tempo?.quartersPerMinute.rounded() ?? 100
+                tempoText = info.tempo?.text ?? ""
+                rehearsal = info.rehearsal ?? ""
+            }
+        }
+    }
+
+    private func bind<T>(_ key: WritableKeyPath<MeasureInfo, T>) -> Binding<T> {
+        Binding(get: { info[keyPath: key] }, set: { v in editor.edit { $0.measures[m][keyPath: key] = v } })
+    }
+}
+
+struct InfoView: View {
+    let editor: Editor
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var subtitle = ""
+    @State private var composer = ""
+    @State private var landscape = false
+    @State private var automatic = true
+    @State private var space = 5.2
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Título", text: $title)
+                TextField("Subtítulo", text: $subtitle)
+                TextField("Compositor", text: $composer)
+                Toggle("Página deitada", isOn: $landscape)
+                Toggle("Tamanho automático da pauta", isOn: $automatic)
+                if !automatic { LabeledContent("Tamanho da pauta") { Slider(value: $space, in: 2.5...8) } }
+            }
+            .navigationTitle("Título e página")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Aplicar") {
+                        editor.edit {
+                            $0.title = title
+                            $0.subtitle = subtitle.isEmpty ? nil : subtitle
+                            $0.composer = composer
+                            $0.landscape = landscape
+                            $0.staffSpace = automatic ? nil : space
+                        }
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                title = editor.score.title
+                subtitle = editor.score.subtitle ?? ""
+                composer = editor.score.composer
+                landscape = editor.score.landscape == true
+                automatic = editor.score.staffSpace == nil
+                space = editor.score.staffSpace ?? editor.layout.space
+            }
+        }
+    }
+}
+
+struct VersionsView: View {
+    let editor: Editor
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            let versions = editor.store.versions(of: editor.score)
+            List(versions) { v in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(v.label).font(.headline)
+                        Text(v.date, format: .dateTime).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Restaurar") {
+                        editor.restore(v)
+                        dismiss()
+                    }
+                }
+            }
+            .overlay { if versions.isEmpty { ContentUnavailableView("Nenhuma versão salva", systemImage: "clock", description: Text("Use \"Salvar versão\" para guardar o estado atual.")) } }
+            .navigationTitle("Versões")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
+        }
+    }
+}
+
+struct HandwritingView: View {
+    @Binding var fingerDraws: Bool
+    @Binding var delay: Double
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Escrever também com o dedo", isOn: $fingerDraws)
+                    LabeledContent("Espera antes de converter") {
+                        HStack {
+                            Slider(value: $delay, in: 0.3...2, step: 0.1)
+                            Text("\(delay, format: .number.precision(.fractionLength(1))) s").monospacedDigit()
+                        }
+                    }
+                } footer: { Text("Com o dedo ligado, use dois dedos para rolar a página.") }
+                Section("Minha caligrafia") {
+                    let groups = Dictionary(grouping: Handwriting.shared.samples, by: \.symbol)
+                    if groups.isEmpty { Text("Quando um traço não for reconhecido, diga o que ele é e o Pautas aprende.").foregroundStyle(.secondary) }
+                    ForEach(groups.keys.sorted { $0.name < $1.name }, id: \.self) { s in
+                        LabeledContent(s.name, value: "\(groups[s]!.count)").swipeActions { Button("Esquecer", role: .destructive) { Handwriting.shared.remove(s) } }
+                    }
+                }
+                Section("Créditos") {
+                    Text("Fonte musical Bravura, da Steinberg (SIL Open Font License). Sons: GeneralUser GS, de S. Christian Collins. Rede de reconhecimento treinada com o conjunto HOMUS, de J. Calvo-Zaragoza e J. Oncina.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Escrita à mão")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
+        }
+    }
+}
