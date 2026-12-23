@@ -62,6 +62,17 @@ public struct InkStroke: Codable, Equatable, Sendable {
         return abs(low) > high ? (low, high < 0.15 * -low) : (high, -low < 0.15 * high)
     }
 
+    /// Pernas quase retas com viradas bruscas. Uma espiral curva o tempo todo.
+    var isZigzag: Bool {
+        let p = resampled(64)
+        let bent = (2..<p.count).count { i in
+            let a = CGPoint(x: p[i - 1].x - p[i - 2].x, y: p[i - 1].y - p[i - 2].y)
+            let b = CGPoint(x: p[i].x - p[i - 1].x, y: p[i].y - p[i - 1].y)
+            return abs(atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)) > 0.2
+        }
+        return bent < 31
+    }
+
     /// Mudanças bruscas de sentido horizontal ou vertical, usadas para achar rabiscos.
     var reversals: Int {
         let p = resampled(48)

@@ -319,4 +319,108 @@ struct Hand {
         let r = write(empty()) { h in h.draw([[(0, 0), (3, 3), (0, 3), (3, 0), (1.5, 5), (0, 0)]], x: 3, y: 0) }
         #expect(r.leftover.count == 1 && r.score.bar(0).isEmpty, "\(r.symbols)")
     }
+
+    // MARK: Escrita apressada
+
+    /// Cabeça vazia como sai na prática: começa em qualquer ponto, não fecha ou passa do início, mais redonda ou achatada.
+    static func hurried(_ h: inout Hand, _ x: Double, _ position: Int, wide: Double = 0) {
+        let turns = 0.86 + Double.random(in: 0...0.4, using: &h.random)
+        let from = Double.random(in: 0...(2 * .pi), using: &h.random)
+        let rx = Double.random(in: 0.42...0.8, using: &h.random) + wide
+        let ry = rx * Double.random(in: 0.55...1, using: &h.random)
+        let d = Bool.random(using: &h.random) ? 1.0 : -1.0
+        let n = Int(24 * turns)
+        // A volta não termina exatamente onde começou.
+        h.draw([(0...n).map { i in
+            let a = from + d * Double(i) / 24 * 2 * .pi
+            let k = 1 + 0.12 * (Double(i) / Double(n) - 0.5)
+            return (rx * k * cos(a), min(0.62, ry) * k * sin(a))
+        }], x: x, y: Hand.y(position))
+    }
+
+    /// Ponto: toque, risquinho, bolinha ou rabisco pequeno.
+    static func hurriedDot(_ h: inout Hand, _ x: Double, _ y: Double) {
+        let ox = x + Double.random(in: -0.2...0.5, using: &h.random)
+        let oy = y + Double.random(in: -0.35...0.45, using: &h.random)
+        switch Int.random(in: 0...3, using: &h.random) {
+        case 0: h.strokes.append(InkStroke([CGPoint(x: ox, y: oy)]))
+        case 1: h.draw([[(0, 0), (0.12, 0.3)]], x: ox, y: oy)
+        case 2: h.draw([Hand.ellipse(0.22, 0.22, turns: 1.2)], x: ox, y: oy)
+        default: h.draw([Hand.ellipse(0.26, 0.24, turns: 2.5)], x: ox, y: oy)
+        }
+    }
+
+    @Test func hurriedOpenHeads() {
+        for (name, position) in [("semibreve na linha", 4), ("semibreve no espaço", 1), ("semibreve suplementar", -2)] {
+            accuracy(name, ["B4:1", "F4:1", "C4:1"][[4, 1, -2].firstIndex(of: position)!]) { h in RecognitionTests.hurried(&h, 3, position, wide: 0.15) }
+        }
+        accuracy("mínimas apressadas", "A4:2 C5:2") { h in
+            RecognitionTests.hurried(&h, 2, 3)
+            h.stem(2, 3, up: true)
+            RecognitionTests.hurried(&h, 9, 5)
+            h.stem(9, 5, up: false)
+        }
+        accuracy("mínima num traço só", "A4:2") { h in
+            // Desce a haste e dá a volta na cabeça, à esquerda.
+            let head = (0...22).map { i in (-0.6 + 0.6 * cos(Double(i) / 22 * 2 * .pi), 0.42 * sin(Double(i) / 22 * 2 * .pi)) }
+            h.draw([[(0, -3.3)] + head], x: 3.6, y: Hand.y(3))
+        }
+        accuracy("mínima em dois arcos", "A4:2") { h in
+            h.draw([(0...12).map { i in (0.6 * cos(Double(i) / 12 * .pi), 0.42 * sin(Double(i) / 12 * .pi)) }], x: 3, y: Hand.y(3))
+            h.draw([(0...12).map { i in (0.6 * cos(Double(i) / 12 * .pi), -0.42 * sin(Double(i) / 12 * .pi)) }], x: 3, y: Hand.y(3))
+            h.stem(3, 3, up: true)
+        }
+    }
+
+    @Test func hurriedDots() {
+        accuracy("semínima pontuada", "A4:4.") { h in
+            h.quarter(3, 3)
+            RecognitionTests.hurriedDot(&h, 4.4, Hand.y(3))
+        }
+        accuracy("semínima pontuada na linha", "G4:4. D5:4.") { h in
+            h.quarter(3, 2)
+            RecognitionTests.hurriedDot(&h, 4.4, Hand.y(2) - 0.3)
+            h.quarter(9, 6, up: false)
+            RecognitionTests.hurriedDot(&h, 10.4, Hand.y(6))
+        }
+        accuracy("mínima pontuada", "A4:2.") { h in
+            RecognitionTests.hurried(&h, 3, 3)
+            h.stem(3, 3, up: true)
+            RecognitionTests.hurriedDot(&h, 4.5, Hand.y(3))
+        }
+        accuracy("semibreve pontuada", "B4:1.") { h in
+            RecognitionTests.hurried(&h, 3, 4, wide: 0.15)
+            RecognitionTests.hurriedDot(&h, 4.6, Hand.y(4) - 0.2)
+        }
+        accuracy("pontos escritos no fim", "G4:4. C5:2.") { h in
+            h.quarter(3, 2)
+            h.open(9, 5)
+            h.stem(9, 5, up: false)
+            RecognitionTests.hurriedDot(&h, 4.4, Hand.y(2))
+            RecognitionTests.hurriedDot(&h, 10.5, Hand.y(5))
+        }
+        let s = violin([[n("G", 4), n("A", 4)], []])
+        let l = ScoreLayout(s)
+        let head = l.pages[0].systems[0].events[1].heads[0].rect
+        let x = Double((head.midX - l.locate(measure: 0)!.box.contentX) / l.space)
+        accuracy("ponto em nota existente", "G4:4 A4:4.", score: s) { h in RecognitionTests.hurriedDot(&h, x + 1.3, Hand.y(3)) }
+    }
+
+    /// Quem escreve maior que a pauta. A haste e a distância até o ponto crescem junto.
+    @Test func largeHandwriting() {
+        func big(_ k: Double, _ x: Double, _ position: Int, open: Bool, stem: Bool, dot: Bool = false) -> (inout Hand) -> Void {
+            { h in
+                h.draw([Hand.ellipse(0.65 * k, 0.45 * k, turns: open ? 1.05 : 3)], x: x, y: Hand.y(position))
+                if stem { h.draw([[(0, 0), (0, -3.4 * min(k, 1.3))]], x: x + 0.6 * k, y: Hand.y(position)) }
+                if dot { h.draw([Hand.ellipse(0.2 * k, 0.2 * k, turns: 2)], x: x + 1.4 * k, y: Hand.y(position)) }
+            }
+        }
+        for k in [1.4, 1.8] {
+            accuracy("semibreve ×\(k)", "B4:1", big(k, 4, 4, open: true, stem: false))
+            accuracy("mínima ×\(k)", "A4:2", big(k, 4, 3, open: true, stem: true))
+            accuracy("semínima ×\(k)", "A4:4", big(k, 4, 3, open: false, stem: true))
+            accuracy("mínima pontuada ×\(k)", "A4:2.", big(k, 4, 3, open: true, stem: true, dot: true))
+            accuracy("semibreve pontuada ×\(k)", "B4:1.", big(k, 4, 4, open: true, stem: false, dot: true))
+        }
+    }
 }
