@@ -47,13 +47,24 @@ jobs:
       - name: Testar
         working-directory: App
         run: |
-          xcodebuild test-without-building -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult > /tmp/test.log 2>&1; S=$?
-          grep -E "✘|✔|error:|Test Case|TEST" /tmp/test.log | tail -80
+          xcodebuild test-without-building -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult > /tmp/test.log 2>&1 && S=0 || S=$?
+          grep -E "✘|✔|error:|Test Case|TEST|↳|Fatal|crash" /tmp/test.log | tail -120 || true
           exit $S
       - name: Capturas
         if: always()
         run: |
           xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/capturas || exit 0
+          # Cópias pequenas no registro, para quem só tem acesso à API do GitHub.
+          python3 - <<'FIM'
+          import json, subprocess, base64
+          for t in json.load(open('/tmp/capturas/manifest.json')):
+              for a in t['attachments']:
+                  f = '/tmp/capturas/' + a['exportedFileName']
+                  if not f.endswith('.png'): continue
+                  subprocess.run(['sips', '-Z', '1100', '-s', 'format', 'jpeg', '-s', 'formatOptions', '45', f, '--out', '/tmp/c.jpg'], capture_output=True, check=True)
+                  d = base64.b64encode(open('/tmp/c.jpg', 'rb').read()).decode()
+                  for i in range(0, len(d), 4000): print('CAPTURA', a['suggestedHumanReadableName'].replace(' ', '-'), d[i:i + 4000])
+          FIM
       - uses: actions/upload-artifact@v5
         if: always()
         with:
