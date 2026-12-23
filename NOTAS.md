@@ -4,6 +4,6 @@ Versão de teste do Pautas para iPad (iPadOS 18 ou mais novo).
 
 **Novidades:** figuras juntas (colcheias ligadas, acordes, notas próximas), pontos de aumento e cabeças grandes são reconhecidos com bem mais acerto. Apagar uma pausa não esvazia mais o compasso.
 
-**Verificado:** os testes automáticos da parte musical (edição, diagramação, reconhecimento com traços simulados, MIDI e MusicXML). No simulador de iPad: som de todos os instrumentos, exportação em WAV e PDF, conversão de um traço do PencilKit em nota e a aparência da partitura.
+**Verificado:** os testes automáticos da parte musical (edição, diagramação, reconhecimento com traços simulados, MIDI e MusicXML). No simulador de iPad: som de todos os instrumentos, exportação em WAV e PDF, conversão de um traço do PencilKit em nota e a aparência da partitura, a seleção, a reprodução com o cursor e o envio do PDF pela tela.
 
-**Ainda não verificado:** o app não foi usado em um iPad de verdade nem com um Apple Pencil, e os testes automáticos de toque na tela ainda não passaram por inteiro. Guarde cópias das partituras importantes.
+**Ainda não verificado:** o app não foi usado em um iPad de verdade nem com um Apple Pencil. Guarde cópias das partituras importantes.

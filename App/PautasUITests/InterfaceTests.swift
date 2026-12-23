@@ -60,7 +60,7 @@ final class InterfaceTests: XCTestCase {
         point(0.457, 0.345).press(forDuration: 0.05, thenDragTo: point(0.457, 0.315))
         sleep(3)
         shot("8-dedo")
-        XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled, "O traço do dedo não chegou à partitura")
+        XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled, "Traço não aproveitado: \(app.staticTexts["Não reconheci este traço"].value ?? "sumiu")")
         app.buttons["Biblioteca"].firstMatch.tap()
         XCTAssert(app.buttons["Nova partitura"].waitForExistence(timeout: 10))
         sleep(2)
