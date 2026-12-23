@@ -425,6 +425,15 @@ struct Hand {
         }
     }
 
+    @Test func stemTurnsWholeIntoHalf() {
+        let s = violin([[Event(Duration(.whole), pitches: [Pitch("G", 4), Pitch("B", 4), Pitch("D", 5)])], []])
+        let l = ScoreLayout(s)
+        let head = l.pages[0].systems[0].events[0].heads[0].rect
+        let x = Double((head.maxX - l.locate(measure: 0)!.box.contentX) / l.space)
+        let r = write(s) { h in h.strokes = [InkStroke([CGPoint(x: x + 0.1, y: 2.4), CGPoint(x: x + 0.1, y: -2.1)])] }
+        #expect(describe(r.score, 0) == "G4+B4+D5:2", "\(r.symbols)")
+    }
+
     @Test func quarterInOneStroke() {
         let r = write(empty()) { h in
             let spiral = (0..<40).map { i in

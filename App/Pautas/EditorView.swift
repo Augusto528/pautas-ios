@@ -260,6 +260,9 @@ private struct InkHelp: View {
         if let page = editor.pendingInk.keys.min() {
             HStack(spacing: 14) {
                 Text("Não reconheci este traço").font(.callout)
+                    #if DEBUG
+                        .accessibilityValue("espaço \(editor.layout.space) \(editor.pendingInk.values.joined().map(\.points))")
+                    #endif
                 Menu("O que é?") {
                     ForEach(InkSymbol.teachable, id: \.self) { s in Button(s.name) { editor.teach(s, page: page) } }
                 }

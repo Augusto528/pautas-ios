@@ -84,17 +84,7 @@ private struct FolderView: View {
                 .padding(.top, 140)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 190, maximum: 240), spacing: 28)], spacing: 32) {
-                ForEach(entries) { entry in
-                    Group {
-                        if entry.isFolder {
-                            NavigationLink(value: entry.url) { Card(store: store, entry: entry) }
-                        } else {
-                            Button { open(entry.url) } label: { Card(store: store, entry: entry) }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu { menu(entry) }
-                }
+                ForEach(entries) { entry in card(entry).buttonStyle(.plain).contextMenu { menu(entry) } }
             }
             .padding(32)
         }
@@ -151,6 +141,14 @@ private struct FolderView: View {
             Text(entry.isFolder ? "As partituras dentro da pasta também serão apagadas." : "Esta ação não pode ser desfeita no Pautas.")
         }
         .alert(notice?.title ?? "", isPresented: .init(get: { notice != nil }, set: { if !$0 { notice = nil } })) {} message: { Text(notice?.text ?? "") }
+    }
+
+    @ViewBuilder private func card(_ entry: ProjectStore.Entry) -> some View {
+        if entry.isFolder {
+            NavigationLink(value: entry.url) { Card(store: store, entry: entry) }
+        } else {
+            Button { open(entry.url) } label: { Card(store: store, entry: entry) }
+        }
     }
 
     @ViewBuilder private func menu(_ entry: ProjectStore.Entry) -> some View {
