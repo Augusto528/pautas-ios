@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [.library(name: "PautasCore", targets: ["PautasCore"])],
     targets: [
-        .target(name: "PautasCore"),
+        .target(name: "PautasCore", resources: [.copy("Resources/symbols.bin")]),
         .testTarget(name: "PautasCoreTests", dependencies: ["PautasCore"]),
     ]
 )

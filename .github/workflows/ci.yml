@@ -3,16 +3,20 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  core:
-    runs-on: macos-26
+  nucleo:
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - run: swift test
+      - uses: actions/checkout@v5
+      - run: swift --version && swift test -c release -Xswiftc -enable-testing
         working-directory: PautasCore

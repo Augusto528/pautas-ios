@@ -1,0 +1,10 @@
+# Treino do reconhecedor
+
+`treinar.py` gera `PautasCore/Sources/PautasCore/Resources/symbols.bin`, a rede que classifica símbolos manuscritos.
+O mesmo arquivo é usado pela versão Android.
+
+- Dados: HOMUS 2.0, escrita musical de 100 pessoas (Calvo-Zaragoza e Oncina, 2014). Os dados não fazem parte deste repositório.
+- Acerto de 93,7% com 20 pessoas que ficaram fora do treino, medido pelo script.
+- **Licença**: os autores não informam a licença do HOMUS. Consulte-os antes de uma distribuição comercial do app.
+
+A rasterização em `SymbolNet.swift` precisa ser idêntica à de `treinar.py`.

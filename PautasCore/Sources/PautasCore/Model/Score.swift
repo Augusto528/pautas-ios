@@ -177,6 +177,8 @@ public struct Score: Codable, Hashable, Sendable {
     public static let currentFormat = 1
 
     public var format = Score.currentFormat
+    /// Identifica o projeto entre renomeações, para achar suas versões.
+    public var id: UUID? = UUID()
     public var title: String
     public var subtitle: String?
     public var composer: String
@@ -211,6 +213,29 @@ public struct Score: Codable, Hashable, Sendable {
                 parts[i].abbreviation = "\(base.abbreviation) \(n + 1)"
             }
         }
+    }
+
+    // MARK: Validação
+
+    /// Confere o que o resto do código supõe. Arquivos vêm de fora e podem estar danificados.
+    public func validate() throws {
+        guard format <= Score.currentFormat else {
+            throw ImportError.invalid("Este projeto foi criado por uma versão mais nova do Pautas. Atualize o app para abri-lo.")
+        }
+        let events = parts.lazy.flatMap(\.staves).joined().flatMap(\.voices).joined()
+        let ok =
+            !measures.isEmpty && parts.allSatisfy { p in !p.staves.isEmpty && p.staves.allSatisfy { $0.count == measures.count } }
+            && parts.lazy.flatMap(\.staves).joined().allSatisfy { $0.voices.count == 2 }
+            && events.allSatisfy { e in
+                (0...2).contains(e.duration.dots) && (e.duration.tuplet.map { (2...15).contains($0.actual) && (1...15).contains($0.normal) } ?? true)
+                    && e.notes.allSatisfy { (0...80).contains($0.pitch.step) && (-2...2).contains($0.pitch.alter) }
+            }
+            && measures.allSatisfy { m in
+                (m.time.map { (1...64).contains($0.beats) && [1, 2, 4, 8, 16, 32].contains($0.unit) } ?? true)
+                    && (m.key.map { (-7...7).contains($0.fifths) } ?? true) && (m.tempo.map { (5...600).contains($0.bpm) } ?? true)
+                    && (m.length.map { $0 > 0 && $0 < ticksPerQuarter * 512 } ?? true) && (m.repeatEnd.map { (2...16).contains($0) } ?? true)
+            }
+        guard ok else { throw ImportError.invalid("O projeto está danificado e não pôde ser aberto.") }
     }
 
     // MARK: Consultas
