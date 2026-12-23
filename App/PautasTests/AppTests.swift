@@ -47,7 +47,8 @@ import UIKit
         var s = score()
         s.parts[0].muted = true
         try AudioExport.wav(s, to: url)
-        #expect(try peak(url) < 0.001)
+        let silent = try peak(url)
+        #expect(silent < 0.001)
     }
 
     /// Cada faixa do MIDI precisa cair no sampler da sua parte.
@@ -119,7 +120,8 @@ import UIKit
         #expect(e.score.parts[0].staves[0][1].voices[0].allSatisfy(\.isRest))
         e.redo()
         e.saveNow()
-        #expect(try e.store.load(e.url) == e.score)
+        let saved = try e.store.load(e.url)
+        #expect(saved == e.score)
     }
 
     private func find<T: UIView>(_ type: T.Type, in v: UIView) -> T? { v as? T ?? v.subviews.lazy.compactMap { self.find(type, in: $0) }.first }
