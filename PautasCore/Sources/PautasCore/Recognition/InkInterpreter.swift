@@ -1,0 +1,603 @@
+import Foundation
+
+/// Resultado de interpretar um lote de traços sobre uma página.
+public struct InkResult: Sendable {
+    public var score: Score
+    /// Traços sem interpretação, em coordenadas da página.
+    public var leftover: [InkStroke]
+    public var symbols: [InkSymbol]
+    /// Notas e pausas criadas ou modificadas.
+    public var touched: Set<UUID>
+}
+
+/// Junta as peças reconhecidas em música: cabeça + haste + bandeirola vira colcheia, e a posição decide altura e tempo.
+public struct InkInterpreter: Sendable {
+    private let classifier: InkClassifier
+
+    public init(handwriting: [InkTemplate] = []) { classifier = InkClassifier(user: handwriting) }
+
+    public func interpret(_ strokes: [InkStroke], score: Score, layout: ScoreLayout, page: Int, voice: Int) -> InkResult {
+        var result = InkResult(score: score, leftover: [], symbols: [], touched: [])
+        // Mudanças que renumeram compassos ficam para o fim, da direita para a esquerda.
+        var structural: [(measure: Int, tick: Int, apply: (inout Score) -> Void)] = []
+        var groups: [(key: [Int], hit: ScoreLayout.Hit, strokes: [InkStroke])] = []
+        for s in strokes where !s.points.isEmpty {
+            let b = s.bounds
+            guard let h = layout.hit(page: page, CGPoint(x: b.midX, y: b.midY)) else {
+                result.leftover.append(s)
+                continue
+            }
+            let key = [h.system, h.part, h.staff]
+            if let i = groups.firstIndex(where: { $0.key == key }) { groups[i].strokes.append(s) } else { groups.append((key, h, [s])) }
+        }
+        for g in groups {
+            var job = StaffJob(
+                result: result, layout: layout, system: layout.pages[page].systems[g.hit.system], hit: g.hit, voice: voice, classifier: classifier)
+            job.run(g.strokes)
+            result = job.result
+            structural += job.structural
+        }
+        for s in structural.sorted(by: { ($0.measure, $0.tick) > ($1.measure, $1.tick) }) { s.apply(&result.score) }
+        result.score.dropBrokenTies()
+        return result
+    }
+}
+
+private struct StaffJob {
+    var result: InkResult
+    var structural: [(measure: Int, tick: Int, apply: (inout Score) -> Void)] = []
+
+    private let part: Int
+    private let staff: Int
+    private let voice: Int
+    private let sp: CGFloat
+    private let top: CGFloat
+    private let boxes: [MeasureBox]
+    private let classifier: InkClassifier
+
+    private struct Head {
+        var step: Int
+        var x: CGFloat
+        var y: CGFloat
+        var bounds: CGRect
+        var alter: Int?
+        var open = false
+        /// Feita com um único risco reto.
+        var slash = false
+    }
+
+    /// Evento na pauta, escrito agora ou já existente, em espaços de pauta.
+    private struct Item {
+        var id: UUID
+        var isNew: Bool
+        var measure: Int
+        var voice: Int
+        var x: CGFloat
+        var heads: [Head]
+        var event: Event
+        var stem: CGRect?
+        var tip: CGPoint?
+        var flags = 0
+        var dots = 0
+        var isRest: Bool { heads.isEmpty }
+        /// Só figuras de cabeça cheia recebem bandeirola.
+        var canBeam: Bool { tip != nil && (isNew ? heads.contains { !$0.open } : event.duration.value.rawValue >= 2) }
+    }
+    private var items: [Item] = []
+    private var strokes: [InkStroke] = []
+    private var original: [InkStroke] = []
+
+    init(result: InkResult, layout: ScoreLayout, system: SystemBox, hit: ScoreLayout.Hit, voice: Int, classifier: InkClassifier) {
+        self.result = result
+        self.voice = voice
+        self.classifier = classifier
+        part = hit.part
+        staff = hit.staff
+        sp = layout.space
+        top = hit.staffTop
+        let sp = layout.space
+        let top = hit.staffTop
+        boxes = system.measures.map { b in
+            MeasureBox(
+                index: b.index, x0: b.x0 / sp, x1: b.x1 / sp, contentX: b.contentX / sp, columns: b.columns.map { ($0.tick, $0.x / sp) },
+                ticks: b.ticks)
+        }
+        func local(_ r: CGRect) -> CGRect { CGRect(x: r.minX / sp, y: (r.minY - top) / sp, width: r.width / sp, height: r.height / sp) }
+        items = system.events.filter { $0.location.part == hit.part && $0.location.staff == hit.staff }.map { e in
+            let r = local(e.rect)
+            let event = result.score[e.location]
+            let heads = e.heads.map { h -> Head in
+                let b = local(h.rect)
+                return Head(step: h.step, x: b.midX, y: b.midY, bounds: b, open: event.duration.value.rawValue < 2)
+            }
+            return Item(
+                id: e.id, isNew: false, measure: e.location.measure, voice: e.location.voice, x: heads.first?.x ?? r.midX, heads: heads, event: event,
+                stem: e.stemTip == nil ? nil : r, tip: e.stemTip.map { CGPoint(x: $0.x / sp, y: ($0.y - top) / sp) })
+        }
+    }
+
+    private func box(at x: CGFloat) -> MeasureBox { boxes.last { $0.x0 <= x } ?? boxes[0] }
+
+    private func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
+        hypot(max(r.minX - p.x, p.x - r.maxX, 0), max(r.minY - p.y, p.y - r.maxY, 0))
+    }
+
+    mutating func run(_ input: [InkStroke]) {
+        original = input
+        strokes = input.map { s in s.mapped { CGPoint(x: $0.x / sp, y: ($0.y - top) / sp) } }
+        var units = classifier.classify(strokes).units
+        if units.contains(where: { $0.symbol.digit != nil && onStaff($0) }), timeSignature(units) == nil {
+            units = classifier.classify(strokes, allowDigitsOnStaff: false).units
+        }
+        var used = Set<Int>()  // traços aproveitados
+        func use(_ u: InkUnit) { used.formUnion(u.sources) }
+        func of(_ s: InkSymbol...) -> [InkUnit] { units.filter { s.contains($0.symbol) } }
+
+        // 1. Claves primeiro: mudam a leitura das alturas.
+        for u in of(.gClef, .fClef, .cClef) {
+            let b = box(at: u.center.x)
+            let late = u.center.x > b.x0 + 0.6 * (b.x1 - b.x0) && b.index + 1 < result.score.measures.count
+            let clef: Clef =
+                switch u.symbol {
+                case .gClef: result.score.parts[part].instrument.clefs.contains(.treble8vb) ? .treble8vb : .treble
+                case .fClef: .bass
+                default: u.center.y < 1.6 ? .tenor : .alto
+                }
+            result.score.setClef(clef, part: part, staff: staff, measure: b.index + (late ? 1 : 0))
+            use(u)
+        }
+
+        // 2. Rabisco apaga o que cobre.
+        for u in of(.scribble) {
+            let area = u.bounds.insetBy(dx: 0.1, dy: 0.1)
+            let hit = items.filter { i in i.isRest ? area.intersects(restBounds(i)) : i.heads.contains { area.intersects($0.bounds.insetBy(dx: 0.25, dy: 0.15)) } }
+            guard !hit.isEmpty else { continue }
+            result.score.delete(Set(hit.map(\.id)))
+            items = items.compactMap { i in
+                guard let l = result.score.location(of: i.id) else { return nil }
+                var i = i
+                i.event = result.score[l]
+                return i
+            }
+            use(u)
+        }
+
+        // 3. Cabeças e hastes viram notas.
+        var notes: [Item] = []
+        let stems = of(.stem)
+        let heads = units.filter { u in
+            if u.symbol == .filledHead || u.symbol == .openHead { return true }
+            guard u.symbol == .barRest || (u.symbol == .beam && u.bounds.width < 1.8) else { return false }
+            // Bloco achatado ou risco curto só é cabeça se tocar a base de uma haste.
+            let isBeam = u.symbol == .beam
+            return stems.contains { s in
+                touches(s, u.bounds) && (!isBeam || !units.contains { ($0.symbol == .filledHead || $0.symbol == .openHead) && touches(s, $0.bounds) })
+            } || (u.symbol == .barRest && !(u.center.y > 0.4 && u.center.y < 2.8))
+        }
+        let headSources = Set(heads.flatMap(\.sources))
+        var free = heads.map(head)
+        var bars: [CGFloat] = []
+        for s in stems {
+            var attached = free.indices.filter { touches(s, free[$0].bounds) }
+            // Risco na ponta oposta à cabeça é bandeirola, não outra cabeça.
+            var strayFlags: [Int] = []
+            if let anchor = attached.first(where: { !free[$0].slash }) {
+                strayFlags = attached.filter { free[$0].slash && abs(free[$0].y - free[anchor].y) > 0.6 * s.bounds.height }
+                attached.removeAll { strayFlags.contains($0) }
+            }
+            if !attached.isEmpty {
+                var item = newItem(attached.map { free[$0] })
+                item.stem = s.bounds
+                let up = item.heads.reduce(0) { $0 + $1.y } / CGFloat(item.heads.count) > s.center.y
+                item.tip = CGPoint(x: s.center.x, y: up ? s.bounds.minY : s.bounds.maxY)
+                notes.append(item)
+                item.flags = strayFlags.count
+                for i in (attached + strayFlags).sorted(by: >) { free.remove(at: i) }
+                use(s)
+            } else if let i = items.firstIndex(where: { $0.heads.contains { touches(s, $0.bounds) } }) {
+                // Haste acrescentada a uma nota já convertida: semibreve vira mínima.
+                if items[i].event.duration.value == .whole { change(items[i].id) { $0.duration.value = .half } }
+                use(s)
+            } else if s.bounds.minY < 1, s.bounds.maxY > 3, s.bounds.height < 7 {
+                bars.append(s.center.x)
+                use(s)
+            }
+        }
+        for h in free {
+            if let i = notes.firstIndex(where: { n in abs(n.x - h.x) < 0.8 }) { notes[i].heads.append(h) } else { notes.append(newItem([h])) }
+        }
+        used.formUnion(headSources)
+
+        // 4. Pausas.
+        for u in of(.quarterRest, .eighthRest, .sixteenthRest, .thirtySecondRest, .barRest) where !used.isSuperset(of: u.sources) {
+            let value: NoteValue =
+                switch u.symbol {
+                case .quarterRest: .quarter
+                case .eighthRest: .eighth
+                case .sixteenthRest: .sixteenth
+                case .thirtySecondRest: .thirtySecond
+                default: u.center.y < 1.55 ? .whole : .half
+                }
+            use(u)
+            let measure = box(at: u.center.x).index
+            // Pausa de compasso em compasso vazio já é o que está escrito.
+            if value == .whole, result.score.parts[part].staves[staff][measure].voices[voice].isEmpty { continue }
+            var item = newItem([])
+            item.x = u.center.x
+            item.measure = measure
+            item.event.duration.value = value
+            notes.append(item)
+        }
+
+        items += notes
+
+        // 5. Bandeirolas e barras de ligação.
+        for u in of(.flag) {
+            guard let i = nearestTip(u) else { continue }
+            items[i].flags += 1
+            use(u)
+        }
+        // Duas barras quase paralelas sobre as mesmas hastes não são um regulador.
+        for k in units.indices.reversed() where units[k].strokes.count == 2 && [.crescendo, .diminuendo].contains(units[k].symbol) {
+            let lines = zip(units[k].strokes, units[k].sources).map { InkUnit(.beam, [$0], sources: [$1]) }
+            guard lines.allSatisfy({ l in items.filter { $0.canBeam && beam(l, covers: $0) }.count > 1 }) else { continue }
+            units.replaceSubrange(k...k, with: lines)
+        }
+        for u in of(.beam) where !used.isSuperset(of: u.sources) {
+            let covered = items.indices.filter { i in items[i].canBeam && beam(u, covers: items[i]) }
+            if covered.count > 1 || (covered.count == 1 && u.bounds.width < 3.5) {
+                for i in covered { items[i].flags += 1 }
+                use(u)
+            } else if u.bounds.width < 2, let i = items.firstIndex(where: { i in i.heads.contains { isBeside(u.center, $0) } }) {
+                items[i].event.toggle(.tenuto)
+                use(u)
+            }
+        }
+
+        // 6. Acidentes.
+        for u in of(.sharp, .flat, .natural, .doubleSharp) {
+            let y = u.symbol == .flat ? u.bounds.maxY - 0.55 : u.center.y
+            var best: (d: CGFloat, item: Int, head: Int)?
+            for (i, item) in items.enumerated() {
+                for (h, head) in item.heads.enumerated() {
+                    let dx = head.x - u.center.x
+                    let dy = abs(head.y - y)
+                    guard dx > 0.3, dx < 3.8, dy < 1.1 else { continue }
+                    let d = dx + 2.5 * dy
+                    if d < best?.d ?? .infinity { best = (d, i, h) }
+                }
+            }
+            guard let best else { continue }
+            let old = items[best.item].heads[best.head].alter
+            items[best.item].heads[best.head].alter =
+                switch u.symbol {
+                case .sharp: 1
+                case .flat: old == -1 ? -2 : -1
+                case .doubleSharp: 2
+                default: 0
+                }
+            use(u)
+        }
+
+        // 7. Pontos: de repetição, de aumento ou staccato.
+        var repeats: [(x: CGFloat, left: Bool)] = []
+        for u in of(.dot) {
+            let c = u.center
+            var best: (d: CGFloat, item: Int, augmentation: Bool)?
+            for (i, item) in items.enumerated() {
+                if item.isRest {
+                    let dx = c.x - item.x
+                    if dx > 0.4, dx < 2, c.y > 0.5, c.y < 3, dx < best?.d ?? .infinity { best = (dx, i, true) }
+                }
+                for h in item.heads {
+                    let dx = c.x - h.bounds.maxX
+                    if dx > -0.15, dx < 1.6, abs(c.y - h.y) < 0.85 {
+                        let d = max(0, dx) + abs(c.y - h.y)
+                        if d < best?.d ?? .infinity { best = (d, i, true) }
+                    } else if isBeside(c, h) {
+                        let d = abs(c.y - h.y)
+                        if d < best?.d ?? .infinity { best = (d, i, false) }
+                    }
+                }
+            }
+            let edges = bars + boxes.map(\.x1) + [boxes[0].x0]
+            if let bar = edges.min(by: { abs($0 - c.x) < abs($1 - c.x) }), abs(bar - c.x) < 1.6, c.y > 0.9, c.y < 3.1, best.map({ $0.d > 0.8 }) ?? true {
+                repeats.append((bar, c.x < bar))
+                use(u)
+            } else if let best {
+                if best.augmentation { items[best.item].dots += 1 } else { items[best.item].event.toggle(.staccato) }
+                use(u)
+            }
+        }
+
+        // 8. Marcas junto às notas.
+        let marks: [InkSymbol: Mark] = [
+            .accent: .accent, .marcato: .marcato, .fermata: .fermata, .trill: .trill, .upBow: .upBow, .downBow: .downBow,
+        ]
+        for u in units {
+            guard let mark = marks[u.symbol], let i = nearest(u.center.x, within: 1.8) else { continue }
+            items[i].event.toggle(mark)
+            use(u)
+        }
+
+        // 9. Dinâmicas por extenso: p, mf, sfz...
+        let letters = units.filter { $0.symbol.letter != nil }.sorted { $0.bounds.minX < $1.bounds.minX }
+        var word: [InkUnit] = []
+        for u in letters + [nil] as [InkUnit?] {
+            if let u, let last = word.last, u.bounds.minX - last.bounds.maxX < 1.4 {
+                word.append(u)
+                continue
+            }
+            let text = String(word.compactMap(\.symbol.letter))
+            if let d = Dynamic(rawValue: text), let i = nearest(word.map(\.center.x).reduce(0, +) / CGFloat(word.count), within: 6) {
+                items[i].event.dynamic = d
+                word.forEach(use)
+            }
+            word = u.map { [$0] } ?? []
+        }
+
+        // 10. Ligaduras e reguladores entre eventos.
+        var spans: [(from: UUID, to: UUID, symbol: InkSymbol)] = []
+        for u in of(.arc, .crescendo, .diminuendo) {
+            let isArc = u.symbol == .arc
+            guard let a = nearest(u.bounds.minX, within: isArc ? 2.2 : 5, notes: isArc), var b = nearest(u.bounds.maxX, within: isArc ? 2.2 : 5, notes: isArc)
+            else { continue }
+            if a == b, !isArc { b = items.indices.filter { items[$0].x > items[a].x }.min { items[$0].x < items[$1].x } ?? a }
+            guard items[a].x < items[b].x else { continue }
+            spans.append((items[a].id, items[b].id, u.symbol))
+            use(u)
+        }
+
+        let ids = commit()
+        for s in spans {
+            guard let from = ids[s.from], let to = ids[s.to], let a = result.score.location(of: from), let b = result.score.location(of: to) else { continue }
+            if s.symbol != .arc {
+                result.score[a].hairpin = Hairpin(crescendo: s.symbol == .crescendo, to: to)
+            } else if result.score.next(after: a) == b, !Set(result.score[a].notes.map(\.pitch)).isDisjoint(with: result.score[b].notes.map(\.pitch)) {
+                let shared = result.score[b].notes.map(\.pitch)
+                for i in result.score[a].notes.indices where shared.contains(result.score[a].notes[i].pitch) { result.score[a].notes[i].tied = true }
+            } else {
+                result.score[a].slurTo = to
+            }
+            result.touched.insert(from)
+        }
+
+        // 11. Número fora da pauta: quiáltera sobre as notas centradas nele.
+        for u in units where u.symbol.digit != nil && !onStaff(u) {
+            if tuplet(u, ids) { use(u) }
+        }
+
+        // 12. Fórmula de compasso e barras.
+        if let (time, parts) = timeSignature(units) {
+            let b = box(at: parts[0].center.x)
+            let late = parts[0].center.x > b.x0 + 0.7 * (b.x1 - b.x0) && b.index + 1 < result.score.measures.count
+            let m = b.index + (late ? 1 : 0)
+            structural.append((m, -1, { $0.setTime(time, at: m) }))
+            parts.forEach(use)
+        }
+        addBars(bars, repeats)
+
+        result.symbols += units.filter { used.isSuperset(of: $0.sources) }.map(\.symbol)
+        // Traço que só foi aproveitado em parte também conta como usado.
+        result.leftover += original.indices.filter { !used.contains($0) }.map { original[$0] }
+    }
+
+    // MARK: Relações espaciais
+
+    private func onStaff(_ u: InkUnit) -> Bool { u.center.y > -0.6 && u.center.y < 4.4 }
+
+    private func restBounds(_ i: Item) -> CGRect { CGRect(x: i.x - 0.6, y: 1, width: 1.2, height: 2) }
+
+    private func touches(_ stem: InkUnit, _ head: CGRect) -> Bool {
+        let x = stem.center.x
+        return x > head.minX - 0.55 && x < head.maxX + 0.55 && head.midY > stem.bounds.minY - 0.8 && head.midY < stem.bounds.maxY + 0.8
+    }
+
+    private func isBeside(_ p: CGPoint, _ h: Head) -> Bool { abs(p.x - h.x) < 0.95 && abs(p.y - h.y) >= 0.7 && abs(p.y - h.y) < 3 }
+
+    private func nearest(_ x: CGFloat, within limit: CGFloat, notes: Bool = false) -> Int? {
+        items.indices.filter { abs(items[$0].x - x) < limit && !(notes && items[$0].isRest) }
+            .min { abs(items[$0].x - x) + (items[$0].voice == voice ? 0 : 0.3) < abs(items[$1].x - x) + (items[$1].voice == voice ? 0 : 0.3) }
+    }
+
+    private func nearestTip(_ u: InkUnit) -> Int? {
+        var best: (d: CGFloat, i: Int)?
+        for (i, item) in items.enumerated() where item.canBeam {
+            let tip = item.tip!
+            let headY = item.heads[0].y
+            // A segunda bandeirola sai um pouco abaixo da ponta.
+            let toward: CGFloat = headY > tip.y ? 1 : -1
+            let d = [0, 0.8, 1.6].map { distance(CGPoint(x: tip.x, y: tip.y + toward * $0), u.bounds) + 0.1 * $0 }.min()!
+            if d < best?.d ?? 0.9 { best = (d, i) }
+        }
+        return best?.i
+    }
+
+    private func beam(_ u: InkUnit, covers item: Item) -> Bool {
+        let tip = item.tip!
+        guard tip.x > u.bounds.minX - 0.8, tip.x < u.bounds.maxX + 0.8, let a = u.strokes[0].points.first, let b = u.strokes[0].points.last else { return false }
+        let t = max(0, min(1, (tip.x - a.x) / (abs(b.x - a.x) < 0.01 ? 0.01 : b.x - a.x)))
+        let y = a.y + (b.y - a.y) * t
+        let inward = item.heads[0].y > tip.y ? y - tip.y : tip.y - y
+        // Até a metade da haste, para aceitar segunda e terceira barras.
+        let reach = max(1.2, abs(item.heads[0].y - tip.y) * 0.6)
+        return inward > -1.8 && inward < reach
+    }
+
+    // MARK: Montagem
+
+    private func head(_ u: InkUnit) -> Head {
+        let clef = result.score.clef(part: part, staff: staff, measure: box(at: u.center.x).index)
+        let position = Int((8 - 2 * u.center.y).rounded())
+        return Head(step: clef.bottomLineStep + position, x: u.center.x, y: u.center.y, bounds: u.bounds, open: u.symbol == .openHead,
+            slash: u.strokes.count == 1 && u.strokes[0].straightness > 0.85)
+    }
+
+    private func newItem(_ heads: [Head]) -> Item {
+        let event = Event(Duration(.quarter))
+        let x = heads.first?.x ?? 0
+        return Item(id: event.id, isNew: true, measure: box(at: x).index, voice: voice, x: x, heads: heads, event: event)
+    }
+
+    private mutating func change(_ id: UUID, _ f: (inout Event) -> Void) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        f(&items[i].event)
+    }
+
+    /// Grava tudo na partitura. Devolve o id final de cada item, já que uma nota nova pode ter entrado em um acorde.
+    private mutating func commit() -> [UUID: UUID] {
+        var ids: [UUID: UUID] = [:]
+        for i in items where !i.isNew {
+            ids[i.id] = i.id
+            guard let l = result.score.location(of: i.id) else { continue }
+            var e = i.event
+            let value = e.duration.value.rawValue + i.flags
+            e.duration.value = NoteValue(rawValue: min(6, value))!
+            e.duration.dots = min(2, e.duration.dots + i.dots)
+            for h in i.heads {
+                if let a = h.alter, let n = e.notes.firstIndex(where: { $0.pitch.step == h.step }) { e.notes[n].pitch.alter = a }
+            }
+            if e != result.score[l] {
+                result.score[l] = e
+                result.touched.insert(e.id)
+            }
+        }
+
+        var pending: [(id: UUID, step: Int)] = []  // notas sem acidente escrito
+        for item in items.filter(\.isNew).sorted(by: { $0.x < $1.x }) {
+            var e = item.event
+            if !item.isRest {
+                let open = item.heads.contains(where: \.open)
+                let base = open ? (item.stem == nil ? 0 : 1) : 2 + item.flags
+                e.duration.value = NoteValue(rawValue: min(6, base))!
+                e.notes = Event(e.duration, item.heads.map { Note(Pitch(step: $0.step, alter: $0.alter ?? 0)) }).notes
+            }
+            e.duration.dots = min(2, item.dots)
+
+            var list = result.score.parts[part].staves[staff][item.measure].voices[voice]
+            // Posição na página de cada evento já no compasso.
+            func x(_ id: UUID) -> CGFloat { items.first { $0.id == id || ids[$0.id] == id }?.x ?? 0 }
+            var target = e.id
+            if let k = list.firstIndex(where: { abs(x($0.id) - item.x) < 1 }) {
+                if list[k].isRest {
+                    // Nota sobre pausa ocupa o lugar dela.
+                    var room = list[k].ticks
+                    list.remove(at: k)
+                    while room < e.ticks, k < list.count, list[k].isRest { room += list.remove(at: k).ticks }
+                    list.insert(contentsOf: [e] + (e.isRest ? [] : Event.rests(max(0, room - e.ticks))), at: k)
+                } else if !e.isRest {
+                    for n in e.notes { list[k].add(n) }
+                    target = list[k].id
+                } else {
+                    list.insert(e, at: k + 1)
+                }
+            } else {
+                list.insert(e, at: list.firstIndex { x($0.id) > item.x } ?? list.count)
+            }
+            result.score.parts[part].staves[staff][item.measure].voices[voice] = list
+            ids[item.id] = target
+            result.touched.insert(target)
+            pending += item.heads.filter { $0.alter == nil }.map { (target, $0.step) }
+        }
+        for p in pending {
+            guard let l = result.score.location(of: p.id) else { continue }
+            let voice = result.score.parts[part].staves[staff][l.measure].voices[l.voice]
+            let tick = voice[..<l.index].reduce(0) { $0 + $1.ticks }
+            let alter = result.score.impliedAlter(part: part, staff: staff, measure: l.measure, tick: tick, step: p.step)
+            if let n = result.score[l].notes.firstIndex(where: { $0.pitch.step == p.step }) { result.score[l].notes[n].pitch.alter = alter }
+        }
+        return ids
+    }
+
+    private func timeSignature(_ units: [InkUnit]) -> (TimeSignature, [InkUnit])? {
+        if let u = units.first(where: { ($0.symbol == .commonTime || $0.symbol == .cutTime) && onStaff($0) }) {
+            return (u.symbol == .commonTime ? TimeSignature(4, 4, symbol: .common) : TimeSignature(2, 2, symbol: .cut), [u])
+        }
+        if let u = units.first(where: { $0.symbol.time != nil }) { return (u.symbol.time!, [u]) }
+        let digits = units.filter { $0.symbol.digit != nil && onStaff($0) }.sorted { $0.center.x < $1.center.x }
+        let above = digits.filter { $0.center.y < 2 }
+        let below = digits.filter { $0.center.y >= 2 }
+        func number(_ d: [InkUnit]) -> Int { d.reduce(0) { $0 * 10 + $1.symbol.digit! } }
+        guard let a = above.first, let b = below.first, abs(a.center.x - b.center.x) < 2.5 else { return nil }
+        let beats = number(above)
+        let unit = number(below)
+        guard (1...32).contains(beats), [1, 2, 4, 8, 16].contains(unit) else { return nil }
+        return (TimeSignature(beats, unit), digits)
+    }
+
+    private mutating func tuplet(_ u: InkUnit, _ ids: [UUID: UUID]) -> Bool {
+        let n = u.symbol.digit!
+        guard n > 1 else { return false }
+        let staffMeasure = result.score.parts[part].staves[staff][box(at: u.center.x).index]
+        var best: (d: CGFloat, ids: Set<UUID>)?
+        for voice in staffMeasure.voices where voice.count >= 2 {
+            for start in voice.indices {
+                // Notas iguais, ou qualquer combinação que preencha o grupo.
+                for end in (start + 1)..<max(start + 2, min(voice.count, start + n)) where end < voice.count {
+                    let group = voice[start...end]
+                    let total = group.reduce(0) { $0 + $1.ticks }
+                    guard group.allSatisfy({ $0.duration.tuplet == nil }), total % n == 0, NoteValue.allCases.contains(where: { $0.ticks == total / n }),
+                        let a = items.first(where: { ids[$0.id] == group.first!.id })?.x, let b = items.first(where: { ids[$0.id] == group.last!.id })?.x
+                    else { continue }
+                    let d = abs((a + b) / 2 - u.center.x)
+                    if d < best?.d ?? 2 { best = (d, Set(group.map(\.id))) }
+                }
+            }
+        }
+        return best.map { result.score.makeTuplet($0.ids, actual: n) } ?? false
+    }
+
+    private mutating func addBars(_ bars: [CGFloat], _ repeats: [(x: CGFloat, left: Bool)]) {
+        var groups: [[CGFloat]] = []
+        for x in bars.sorted() {
+            if let last = groups.last?.last, x - last < 1.5 { groups[groups.count - 1].append(x) } else { groups.append([x]) }
+        }
+        // Dois pontos junto a uma barra existente bastam para repetir.
+        for r in repeats where !groups.contains(where: { $0.contains { abs($0 - r.x) < 1.6 } }) { groups.append([r.x]) }
+
+        for g in groups {
+            let x = g.reduce(0, +) / CGFloat(g.count)
+            let dots = repeats.filter { r in g.contains { abs($0 - r.x) < 1.6 } }
+            let closes = dots.filter(\.left).count >= 2
+            let opens = dots.filter { !$0.left }.count >= 2
+            let double = g.count > 1
+            let edge = boxes.first { abs($0.x1 - x) < 1.8 }
+            let atStart = abs(boxes[0].x0 - x) < 1.8 || abs(boxes[0].contentX - x) < 1.2
+            func mark(_ score: inout Score, after m: Int) {
+                if closes { score.measures[m].repeatEnd = 2 }
+                if opens, m + 1 < score.measures.count { score.measures[m + 1].repeatStart = true }
+                if double, !closes, !opens { score.measures[m].barline = m == score.measures.count - 1 ? .final : .double }
+            }
+            if let edge {
+                let m = edge.index
+                structural.append((m, Int.max, { score in
+                    // Barra simples no fim da partitura pede mais um compasso.
+                    if m == score.measures.count - 1, !double, !closes { score.appendMeasures(1) }
+                    mark(&score, after: m)
+                }))
+            } else if atStart, opens {
+                let m = boxes[0].index
+                structural.append((m, 0, { $0.measures[m].repeatStart = true }))
+            } else {
+                let m = box(at: x).index
+                let voice = result.score.parts[part].staves[staff][m].voices[self.voice]
+                var tick = 0
+                for e in voice {
+                    if let item = items.first(where: { $0.id == e.id }), item.x > x { break }
+                    tick += e.ticks
+                }
+                guard tick > 0 else { continue }
+                structural.append((m, tick, { score in
+                    let content = score.parts.flatMap(\.staves).flatMap { [$0[m].ticks(voice: 0), $0[m].ticks(voice: 1)] }.max() ?? 0
+                    if tick >= content {
+                        // Nada à direita: o compasso termina aqui (anacruse), sem criar outro.
+                        if tick < score.capacity(at: m) { score.measures[m].length = tick }
+                    } else {
+                        score.splitMeasure(m, atTick: tick)
+                    }
+                    mark(&score, after: m)
+                }))
+            }
+        }
+    }
+}
