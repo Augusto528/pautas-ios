@@ -3,7 +3,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -23,8 +22,6 @@ jobs:
 
   app:
     runs-on: macos-15
-    # A tag sai de um commit que já passou por aqui, e as filas de macOS são longas.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     timeout-minutes: 60
     env:
       DESTINO: platform=iOS Simulator,name=iPad de teste
@@ -74,28 +71,41 @@ jobs:
           path: /tmp/capturas
           if-no-files-found: ignore
 
+  # Cada versão nova em VERSAO, ao chegar à main, vira um Release.
+  versao:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    outputs:
+      nova: ${{ steps.v.outputs.nova }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: gh release view "v$(cat VERSAO)" >/dev/null 2>&1 || echo "nova=$(cat VERSAO)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   instalavel:
     runs-on: macos-26
     timeout-minutes: 40
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: nucleo
+    needs: [nucleo, versao]
+    if: needs.versao.outputs.nova != ''
     permissions:
       contents: write
+    env:
+      VERSAO: ${{ needs.versao.outputs.nova }}
     steps:
       - uses: actions/checkout@v5
       # Sem conta paga da Apple não há como assinar aqui. Quem instala assina com o próprio Apple ID.
       - name: Gerar o .ipa sem assinatura
         working-directory: App
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild build -scheme Pautas -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd \
-            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="${GITHUB_REF_NAME#v}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" -quiet
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$VERSAO" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" -quiet
           mkdir -p /tmp/ipa/Payload
           cp -R /tmp/dd/Build/Products/Release-iphoneos/Pautas.app /tmp/ipa/Payload/
-          cd /tmp/ipa && zip -qry Pautas.ipa Payload && ls -lh Pautas.ipa
-      - run: gh release create "$GITHUB_REF_NAME" /tmp/ipa/Pautas.ipa --title "Pautas ${GITHUB_REF_NAME#v}" --notes-file NOTAS.md ${PREVIA:+--prerelease}
+          cd /tmp/ipa && zip -qry Pautas.ipa Payload && ls -lh Pautas.ipa && lipo -archs Payload/Pautas.app/Pautas
+      # Versões 0.x são de teste.
+      - run: gh release create "v$VERSAO" /tmp/ipa/Pautas.ipa --target "$GITHUB_SHA" --title "Pautas $VERSAO" --notes-file NOTAS.md $([[ $VERSAO == 0.* ]] && echo --prerelease)
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          # Versões 0.x são de teste.
-          PREVIA: ${{ startsWith(github.ref_name, 'v0.') && 'sim' || '' }}
