@@ -58,7 +58,7 @@ import UIKit
         try q.load(from: MIDIFile.export(score(), metronome: true), options: [])
         #expect(q.tracks.count == 3)
         // Só o violino toca. As outras faixas são o piano vazio e o metrônomo de dois compassos.
-        #expect(q.tracks.map { $0.lengthInBeats > 0 }.first == true)
+        #expect(q.tracks[0].lengthInBeats > 0)
     }
 
     @Test func playbackAdvancesAndPauses() async throws {
@@ -117,7 +117,8 @@ import UIKit
         #expect(note.notes[0].pitch == Pitch("B", 4))
         #expect(canvas.drawing.strokes.isEmpty)
         e.undo()
-        #expect(e.score.parts[0].staves[0][1].voices[0].allSatisfy(\.isRest))
+        let undone = e.score.parts[0].staves[0][1].voices[0].allSatisfy(\.isRest)
+        #expect(undone)
         e.redo()
         e.saveNow()
         let saved = try e.store.load(e.url)
