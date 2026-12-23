@@ -96,14 +96,17 @@ public struct InkExercise: Identifiable, Equatable, Sendable {
     /// Modelo impresso da figura, com a área da página que interessa.
     public var model: (page: PageLayout, area: CGRect, space: CGFloat) {
         guard let figures else { return symbolModel }
-        let score = InkReader.blank(figures.map(\.event))
+        var score = InkReader.blank(figures.map(\.event))
+        // Só a figura interessa, sem fórmula nem andamento por perto.
+        score.measures[0].time = nil
+        score.measures[0].tempo = nil
         let layout = ScoreLayout(score)
         let s = layout.space
         let (_, system, box) = layout.locate(measure: 0)!
         let page = layout.pages[0]
         let top = page.systems[system].staves[0].top
         let right = page.systems[system].events.flatMap(\.heads).map(\.rect.maxX).max() ?? box.contentX
-        return (page, CGRect(x: box.contentX - 1.5 * s, y: top - 4.5 * s, width: right - box.contentX + 4.5 * s, height: 13 * s), s)
+        return (page, CGRect(x: box.contentX - 0.2 * s, y: top - 4.5 * s, width: right - box.contentX + 3 * s, height: 13 * s), s)
     }
 
     private var symbolModel: (page: PageLayout, area: CGRect, space: CGFloat) {

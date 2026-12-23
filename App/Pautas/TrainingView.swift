@@ -199,7 +199,7 @@ private struct ModelView: View {
 
     var body: some View {
         let (page, area, space) = exercise.model
-        let scale = 11 / space
+        let scale = 16 / space
         Canvas { context, _ in
             context.withCGContext { cg in
                 cg.scaleBy(x: scale, y: scale)

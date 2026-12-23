@@ -120,7 +120,7 @@ import Testing
         #expect(Set(InkExercise.all.map(\.id)).count == InkExercise.all.count)
         for e in InkExercise.all {
             let m = e.model
-            #expect(m.page.items.count > 5 && m.area.width > 5 * m.space && m.area.width < 60 * m.space, "\(e.id) \(m.area)")
+            #expect(m.page.items.count > 5 && m.area.width > 4 * m.space && m.area.width < 60 * m.space, "\(e.id) \(m.area)")
             #expect(InkExercise.sections.contains(e.section))
             #expect(e.figures != nil || InkSymbol(code: e.code!) != nil, "\(e.id)")
         }
