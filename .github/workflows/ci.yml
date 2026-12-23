@@ -41,7 +41,7 @@ jobs:
         working-directory: App
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 || {
+          xcodebuild build-for-testing -scheme Pautas -destination "$DESTINO" -derivedDataPath /tmp/dd -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 || {
             grep -E "error:|fatal" /tmp/build.log | sort -u | head -80; tail -20 /tmp/build.log; exit 1; }
           grep -E "warning:.*swift|\.swift.*warning:" /tmp/build.log | sort -u | head -40 || true
       - name: Testar

@@ -82,7 +82,7 @@ public enum InkSymbol: String, Codable, CaseIterable, Hashable, Sendable {
 }
 
 /// Forma de referência: nuvem de pontos com direção, sem ordem nem sentido dos traços.
-public struct InkTemplate: Codable, Hashable, Sendable {
+public struct InkTemplate: Codable, Equatable, Sendable {
     public var symbol: InkSymbol
     public var strokes: [InkStroke]
 

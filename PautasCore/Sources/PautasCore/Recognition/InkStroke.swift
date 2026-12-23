@@ -1,7 +1,10 @@
 import Foundation
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
 
 /// Um traço da caneta. No reconhecimento, em espaços de pauta com y = 0 na linha superior.
-public struct InkStroke: Codable, Hashable, Sendable {
+public struct InkStroke: Codable, Equatable, Sendable {
     public var points: [CGPoint]
 
     public init(_ points: [CGPoint]) { self.points = points }
