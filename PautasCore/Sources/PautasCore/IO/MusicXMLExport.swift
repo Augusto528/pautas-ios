@@ -15,6 +15,7 @@ public enum MusicXML {
         var g = ticksPerQuarter
         for m in score.measures.indices { g = gcd(g, score.capacity(at: m)) }
         for e in score.parts.flatMap(\.staves).joined().flatMap(\.voices).joined() { g = gcd(g, e.ticks) }
+        for c in score.parts.flatMap(\.staves).joined().flatMap({ $0.clefs ?? [] }) { g = gcd(g, c.tick) }
 
         var x = Writer()
         x.raw("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>")
@@ -107,19 +108,7 @@ public enum MusicXML {
                 }
                 if m == 0 { x.leaf("staves", "\(part.staves.count)") }
                 for (s, c) in clefs {
-                    x.open("clef", ["number": "\(s + 1)"])
-                    let (sign, line): (String, Int?) =
-                        switch c {
-                        case .treble, .treble8vb: ("G", 2)
-                        case .bass: ("F", 4)
-                        case .alto: ("C", 3)
-                        case .tenor: ("C", 4)
-                        case .percussion: ("percussion", nil)
-                        }
-                    x.leaf("sign", sign)
-                    if let line { x.leaf("line", "\(line)") }
-                    if c == .treble8vb { x.leaf("clef-octave-change", "-1") }
-                    x.close("clef")
+                    writeClef(&x, c, staff: s)
                 }
                 if m == 0, instrument.transposeSemitones != 0 {
                     let octaves = instrument.transposeSemitones / 12
@@ -155,6 +144,19 @@ public enum MusicXML {
             var cursor = 0
             for (s, staff) in part.staves.enumerated() {
                 let shown = score.shownAccidentals(part: p, staff: s, measure: m)
+                // Claves do meio do compasso vão antes das notas, cada uma no seu instante.
+                for c in staff[m].clefs ?? [] where c.tick < capacity {
+                    if cursor != c.tick {
+                        let ahead = c.tick > cursor
+                        x.open(ahead ? "forward" : "backup")
+                        x.leaf("duration", "\(abs(c.tick - cursor) / unit)")
+                        x.close(ahead ? "forward" : "backup")
+                        cursor = c.tick
+                    }
+                    x.open("attributes")
+                    writeClef(&x, c.clef, staff: s)
+                    x.close("attributes")
+                }
                 for (v, voice) in staff[m].voices.enumerated() where v == 0 || !voice.isEmpty {
                     if cursor > 0 {
                         x.open("backup")
@@ -303,6 +305,14 @@ public enum MusicXML {
             }
             x.close("measure")
         }
+    }
+
+    private static func writeClef(_ x: inout Writer, _ c: Clef, staff: Int) {
+        x.open("clef", ["number": "\(staff + 1)"])
+        x.leaf("sign", c.sign.rawValue)
+        if c.sign != .percussion { x.leaf("line", "\(c.line)") }
+        if c.octave != 0 { x.leaf("clef-octave-change", "\(c.octave)") }
+        x.close("clef")
     }
 
     private static func direction(_ x: inout Writer, _ placement: String, staff: Int, _ body: (inout Writer) -> Void) {

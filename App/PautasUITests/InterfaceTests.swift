@@ -26,6 +26,16 @@ final class InterfaceTests: XCTestCase {
         start(.landscapeLeft)
         shot("1-editor-paisagem")
         app.buttons["Selecionar"].firstMatch.tap()
+        // A clave do violino abre a tela de alteração.
+        point(0.222, 0.384).tap()
+        XCTAssert(app.navigationBars["Alterar clave"].waitForExistence(timeout: 5), "Tocar na clave devia abrir a alteração")
+        app.segmentedControls.buttons["Dó"].tap()
+        shot("16-clave")
+        app.buttons["Aplicar"].tap()
+        sleep(1)
+        shot("17-clave-trocada")
+        XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled)
+        app.buttons["Desfazer"].firstMatch.tap()
         // Do meio dos acordes do piano até antes do começo do violino.
         point(0.55, 0.62).press(forDuration: 0.6, thenDragTo: point(0.26, 0.34))
         shot("2-selecao")

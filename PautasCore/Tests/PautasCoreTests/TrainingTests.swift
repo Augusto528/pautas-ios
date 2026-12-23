@@ -72,6 +72,21 @@ import Testing
         }
     }
 
+    /// Aprender símbolos isolados não pode piorar a leitura de figuras juntas de quem escreve como antes.
+    @Test func adjustedHeadStillReadsGroups() {
+        let samples = InkExercise.all.filter { $0.figures != nil }.flatMap { e in (1...4).map { write(e, seed: $0) } } + (1...4).map { writer($0)[0] }
+        let symbols = samples.compactMap { s in s.simbolo.map { ($0, s.strokes) } }
+        let pieces = samples.filter { $0.simbolo == nil }.flatMap { s in (0..<max(0, s.strokes.count - 1)).map { Array(s.strokes[$0..<$0 + 2]) } }
+        var p = InkProfile()
+        p.head = SymbolNet.shared.fitted(to: symbols, others: pieces)
+        let fresh = InkExercise.all.filter { $0.figures != nil }.flatMap { e in (31...40).map { write(e, seed: $0) } }
+        let adjusted = InkReader(p)
+        let original = InkReader(InkProfile())
+        let (a, b) = (fresh.count { adjusted.reads($0) }, fresh.count { original.reads($0) })
+        print("treino grupos", a, b, fresh.count)
+        #expect(a >= b - fresh.count / 50)
+    }
+
     @Test func fitIsFastEnoughForAFullRound() {
         let samples = InkExercise.all.filter { $0.figures != nil }.flatMap { e in (1...6).map { write(e, seed: $0) } }
         let start = Date.now
@@ -82,7 +97,7 @@ import Testing
 
     @Test func networkHeadLearnsAndStaysNearTheOriginal() {
         let odd = (1...4).map { writer($0)[0] }
-        let head = SymbolNet.shared.fitted(to: odd.map { ("Quarter-Rest", $0.strokes) })!
+        let head = SymbolNet.shared.fitted(to: odd.map { ("Quarter-Rest", $0.strokes) }, others: [])!
         let k = SymbolNet.classes.firstIndex(of: "Quarter-Rest")!
         let new = writer(9)[0].strokes
         #expect(SymbolNet.shared.with(head).probabilities(new)[k] > SymbolNet.shared.probabilities(new)[k])

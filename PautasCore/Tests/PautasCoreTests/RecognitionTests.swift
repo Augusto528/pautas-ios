@@ -435,6 +435,49 @@ struct Hand {
         #expect(describe(r.score, 0) == "G4+B4+D5:2", "\(r.symbols)")
     }
 
+    @Test func clefInsideTheMeasure() {
+        let notes = violin([["E", "F", "G", "A"].map { Event(Duration(.quarter), pitches: [Pitch($0, 4)]) }, [], []])
+        let l = ScoreLayout(notes)
+        let box = l.locate(measure: 0)!.box
+        // Entre a segunda e a terceira nota.
+        let x = Double((box.columns[2].x - box.contentX) / l.space) - 1.4
+        var good = 0
+        for seed in 1...20 {
+            let r = write(notes, seed: seed) { $0.draw(Hand.bassClef.map { $0.map { ($0.0 * 0.8, $0.1 * 0.8) } }, x: x, y: 0) }
+            if r.score.parts[0].staves[0][0].clefs == [ClefChange(tick: 2 * ticksPerQuarter, clef: .bass)], r.score.bar(0) == notes.bar(0) { good += 1 }
+        }
+        #expect(good >= 18, "\(good)/20")
+        // Clave e notas escritas juntas: cada nota é lida na clave que a antecede.
+        let r = write(empty()) { h in
+            h.quarter(1, 4)
+            h.quarter(4, 4)
+            h.draw(Hand.bassClef, x: 6, y: 0)
+            h.quarter(11, 4)
+        }
+        #expect(describe(r.score, 0) == "B4:4 B4:4 D3:4", "\(r.symbols)")
+        #expect(r.score.parts[0].staves[0][0].clefs?.map(\.tick) == [2 * ticksPerQuarter])
+    }
+
+    @Test func keySignatureInTheMiddle() {
+        var good = 0
+        for seed in 1...20 {
+            let r = write(empty(3), measure: 1, seed: seed) { h in
+                for (i, y) in [0.0, 1.5, -0.5].enumerated() { h.draw(Hand.sharp.map { $0.map { ($0.0 * 0.8, $0.1 * 0.8) } }, x: 0.8 + 1.4 * Double(i), y: y) }
+            }
+            if r.score.measures[1].key == KeySignature(3), r.leftover.isEmpty { good += 1 }
+        }
+        #expect(good >= 17, "\(good)/20")
+        // Acidentes de um acorde continuam sendo acidentes.
+        let r = write(empty()) { h in
+            h.draw(Hand.sharp, x: 1, y: 0)
+            h.draw(Hand.sharp, x: 2.3, y: 1.5)
+            for p in [8, 5] { h.filled(4, p) }
+            h.stem(4, 5, up: true)
+        }
+        #expect(r.score.measures[0].key == KeySignature(0))
+        #expect(describe(r.score, 0) == "C#5+F#5:4", "\(r.symbols)")
+    }
+
     @Test func quarterInOneStroke() {
         let r = write(empty()) { h in
             let spiral = (0..<40).map { i in

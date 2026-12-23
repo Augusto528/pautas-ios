@@ -263,7 +263,14 @@ public struct InkProfile: Codable, Sendable {
         func profile(_ samples: [InkSample]) -> InkProfile {
             var p = InkProfile()
             if templates { p.templates = InkProfile.templates(samples) }
-            if head { p.head = SymbolNet.shared.fitted(to: samples.compactMap { s in s.simbolo.map { ($0, s.strokes) } }) }
+            if head {
+                // Pedaços de dois e três traços dos grupos são o que a rede mais vê e que não é símbolo nenhum.
+                let pieces = samples.filter { $0.simbolo == nil }.flatMap { s in
+                    let k = s.strokes
+                    return [2, 3].flatMap { n in k.count > n ? (0...(k.count - n)).map { Array(k[$0..<$0 + n]) } : [] }
+                }
+                p.head = SymbolNet.shared.fitted(to: samples.compactMap { s in s.simbolo.map { ($0, s.strokes) } }, others: pieces)
+            }
             p.hollow = hollow
             return p
         }

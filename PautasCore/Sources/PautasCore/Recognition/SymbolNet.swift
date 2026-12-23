@@ -66,9 +66,13 @@ struct SymbolNet: Sendable {
     }
 
     /// Recalcula só a última camada para os exemplos, sem deixá-la se afastar muito da original.
-    func fitted(to samples: [(name: String, strokes: [InkStroke])]) -> Layer? {
-        let data = samples.compactMap { s in SymbolNet.classes.firstIndex(of: s.name).map { (x: features(s.strokes), y: $0) } }
+    /// `others` são traços que não formam um símbolo: neles a resposta original deve ficar como era, senão a rede passa a ver símbolos em tudo.
+    func fitted(to samples: [(name: String, strokes: [InkStroke])], others: [[InkStroke]]) -> Layer? {
+        var data = samples.compactMap { s in
+            SymbolNet.classes.firstIndex(of: s.name).map { y in (x: features(s.strokes), target: SymbolNet.classes.indices.map { $0 == y ? Float(1) : 0 }) }
+        }
         guard !data.isEmpty else { return nil }
+        data += others.map { (features($0), probabilities($0)) }
         let original = dense[1]
         var layer = original
         let n = original.bias.count
@@ -80,8 +84,7 @@ struct SymbolNet: Sendable {
             var bias = zip(layer.bias, original.bias).map { pull * ($0 - $1) }
             for d in data {
                 var error = SymbolNet.softmax(SymbolNet.multiply(d.x, layer))
-                error[d.y] -= 1
-                for k in 0..<n { error[k] /= Float(data.count) }
+                for k in 0..<n { error[k] = (error[k] - d.target[k]) / Float(data.count) }
                 for i in d.x.indices where d.x[i] != 0 { for k in 0..<n { weights[i * n + k] += d.x[i] * error[k] } }
                 for k in 0..<n { bias[k] += error[k] }
             }

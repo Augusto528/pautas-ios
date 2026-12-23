@@ -55,6 +55,14 @@ final class Editor {
     private(set) var pendingInk: [Int: [InkStroke]] = [:]
     /// Exibido quando algo dá errado ou precisa de atenção.
     var message: String?
+    /// Tela pedida por um toque na partitura.
+    var request: Request?
+
+    enum Request: Equatable {
+        case clef, measure
+    }
+    /// Clave tocada por último.
+    private(set) var tappedClef: ClefBox?
 
     private(set) var canUndo = false
     private(set) var canRedo = false
@@ -167,6 +175,13 @@ final class Editor {
     // MARK: Escrita à mão
 
     func write(_ strokes: [InkStroke], page: Int) {
+        // Toque da caneta em uma clave, armadura ou fórmula é um pedido para alterá-la.
+        if strokes.count == 1, let p = strokes[0].points.first, strokes[0].points.allSatisfy({ hypot($0.x - p.x, $0.y - p.y) < 0.5 * layout.space }),
+            layout.clef(page: page, p) != nil || layout.signature(page: page, p) != nil
+        {
+            tap(page: page, p)
+            return
+        }
         let all = (pendingInk[page] ?? []) + strokes
         let result = InkInterpreter(Handwriting.shared.profile).interpret(all, score: score, layout: layout, page: page, voice: voice)
         pendingInk[page] = result.leftover.isEmpty ? nil : result.leftover
@@ -195,6 +210,24 @@ final class Editor {
     }
 
     func tap(page: Int, _ p: CGPoint) {
+        if tool != .insert, let c = layout.clef(page: page, p) {
+            if tool == .erase {
+                let o = score.clefOrigin(part: c.part, staff: c.staff, measure: c.measure, tick: c.tick)
+                edit { $0.removeClef(part: c.part, staff: c.staff, measure: o.measure, tick: o.tick) }
+            } else {
+                select([])
+                cursor = Cursor(part: c.part, staff: c.staff, measure: c.measure, tick: c.tick)
+                tappedClef = c
+                request = .clef
+            }
+            return
+        }
+        if tool == .pen || tool == .select, let m = layout.signature(page: page, p) {
+            select([])
+            cursor = Cursor(part: layout.hit(page: page, p)?.part ?? 0, staff: layout.hit(page: page, p)?.staff ?? 0, measure: m, tick: 0)
+            request = .measure
+            return
+        }
         let hit = layout.pick(page: page, p, tolerance: 1.2)
         if tool == .erase {
             if let hit { erase(hit.box, step: hit.step) }
@@ -237,7 +270,7 @@ final class Editor {
 
     private func insert(page: Int, _ p: CGPoint, over existing: EventBox?) {
         guard let h = layout.hit(page: page, p) else { return }
-        let clef = score.clef(part: h.part, staff: h.staff, measure: h.measure.index)
+        let clef = layout.clef(page: page, hit: h, x: p.x)
         let step = clef.bottomLineStep + Int((8 - 2 * (p.y - h.staffTop) / layout.space).rounded())
         let voice = voice
         let m = h.measure.index

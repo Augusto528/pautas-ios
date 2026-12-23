@@ -55,6 +55,17 @@ private struct StaffJob {
     private let boxes: [MeasureBox]
     private let classifier: InkClassifier
 
+    private struct WrittenClef {
+        var x: CGFloat
+        var clef: Clef
+        var new: Bool
+        var left: CGFloat = 0
+        var measure: Int?
+        var tick: Int?
+    }
+    /// Claves da pauta neste sistema, da esquerda para a direita, com as que acabaram de ser escritas.
+    private var clefs: [WrittenClef]
+
     private struct Head {
         var step: Int
         var x: CGFloat
@@ -103,6 +114,9 @@ private struct StaffJob {
                 ticks: b.ticks)
         }
         func local(_ r: CGRect) -> CGRect { CGRect(x: r.minX / sp, y: (r.minY - top) / sp, width: r.width / sp, height: r.height / sp) }
+        clefs = system.clefs.filter { $0.part == hit.part && $0.staff == hit.staff }.map {
+            WrittenClef(x: $0.rect.midX / sp, clef: $0.clef, new: false, measure: $0.measure, tick: $0.tick)
+        }
         items = system.events.filter { $0.location.part == hit.part && $0.location.staff == hit.staff }.map { e in
             let r = local(e.rect)
             let event = result.score[e.location]
@@ -117,6 +131,12 @@ private struct StaffJob {
     }
 
     private func box(at x: CGFloat) -> MeasureBox { boxes.last { $0.x0 <= x } ?? boxes[0] }
+
+    /// Fórmula e armadura valem da barra em diante: escritas no fim do compasso, são do seguinte.
+    private func target(_ x: CGFloat, late: CGFloat) -> Int {
+        let b = box(at: x)
+        return b.index + (x > b.x0 + late * (b.x1 - b.x0) && b.index + 1 < result.score.measures.count ? 1 : 0)
+    }
 
     private func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
         hypot(max(r.minX - p.x, p.x - r.maxX, 0), max(r.minY - p.y, p.y - r.maxY, 0))
@@ -136,15 +156,21 @@ private struct StaffJob {
 
         // 1. Claves primeiro: mudam a leitura das alturas.
         for u in of(.gClef, .fClef, .cClef) {
-            let b = box(at: u.center.x)
-            let late = u.center.x > b.x0 + 0.6 * (b.x1 - b.x0) && b.index + 1 < result.score.measures.count
             let clef: Clef =
                 switch u.symbol {
                 case .gClef: result.score.parts[part].instrument.clefs.contains(.treble8vb) ? .treble8vb : .treble
                 case .fClef: .bass
-                default: u.center.y < 1.6 ? .tenor : .alto
+                // O meio da clave de dó diz em que linha ela está.
+                default: Clef(.c, line: 5 - Int(u.center.y.rounded()))
                 }
-            result.score.setClef(clef, part: part, staff: staff, measure: b.index + (late ? 1 : 0))
+            // Escrita sobre outra clave, toma o lugar dela.
+            if let i = clefs.firstIndex(where: { !$0.new && abs($0.x - u.center.x) < 1.8 }) {
+                clefs[i].clef = clef
+                clefs[i].new = true
+            } else {
+                clefs.append(WrittenClef(x: u.center.x, clef: clef, new: true, left: u.bounds.minX))
+                clefs.sort { $0.x < $1.x }
+            }
             use(u)
         }
 
@@ -263,8 +289,14 @@ private struct StaffJob {
             }
         }
 
-        // 6. Acidentes.
-        for u in of(.sharp, .flat, .natural, .doubleSharp) {
+        // 6. Armadura e acidentes.
+        if let key = keySignature(of(.sharp, .flat)) {
+            let m = target(key.x, late: 0.7)
+            let transposition = result.score.parts[part].instrument.transposeSemitones
+            result.score.setKey(KeySignature(key.fifths).written(forTransposition: -transposition), at: m)
+            key.units.forEach(use)
+        }
+        for u in of(.sharp, .flat, .natural, .doubleSharp) where !used.isSuperset(of: u.sources) {
             let y = u.symbol == .flat ? u.bounds.maxY - 0.55 : u.center.y
             var best: (d: CGFloat, item: Int, head: Int)?
             for (i, item) in items.enumerated() {
@@ -358,6 +390,7 @@ private struct StaffJob {
         }
 
         let ids = commit()
+        placeClefs(ids)
         for s in spans {
             guard let from = ids[s.from], let to = ids[s.to], let a = result.score.location(of: from), let b = result.score.location(of: to) else { continue }
             if s.symbol != .arc {
@@ -378,9 +411,7 @@ private struct StaffJob {
 
         // 12. Fórmula de compasso e barras.
         if let (time, parts) = timeSignature(units) {
-            let b = box(at: parts[0].center.x)
-            let late = parts[0].center.x > b.x0 + 0.7 * (b.x1 - b.x0) && b.index + 1 < result.score.measures.count
-            let m = b.index + (late ? 1 : 0)
+            let m = target(parts[0].center.x, late: 0.7)
             structural.append((m, -1, { $0.setTime(time, at: m) }))
             parts.forEach(use)
         }
@@ -389,6 +420,64 @@ private struct StaffJob {
         result.symbols += units.filter { used.isSuperset(of: $0.sources) }.map(\.symbol)
         // Traço que só foi aproveitado em parte também conta como usado.
         result.leftover += original.indices.filter { !used.contains($0) }.map { original[$0] }
+    }
+
+    /// Grava as claves novas no instante em que foram escritas, contando as notas que entraram junto.
+    private mutating func placeClefs(_ ids: [UUID: UUID]) {
+        for c in clefs where c.new {
+            if let tick = c.tick, let measure = c.measure {
+                result.score.setClef(c.clef, part: part, staff: staff, measure: measure, tick: tick)
+                continue
+            }
+            let b = box(at: c.x)
+            let capacity = result.score.capacity(at: b.index)
+            let voices = result.score.parts[part].staves[staff][b.index].voices.filter { !$0.isEmpty }
+            // Primeiro evento à direita da clave, em qualquer voz.
+            var after: [Int] = []
+            var ends: [Int] = []
+            for voice in voices {
+                var t = 0
+                for e in voice {
+                    if let x = items.first(where: { $0.id == e.id || ids[$0.id] == e.id })?.x, x > c.x {
+                        after.append(t)
+                        break
+                    }
+                    t += e.ticks
+                }
+                ends.append(t)
+            }
+            var tick = after.min() ?? ends.max() ?? 0
+            if voices.isEmpty, c.left > b.contentX + 2.5 {
+                // Compasso vazio: vale o tempo mais próximo. Encostada na barra, é do começo.
+                let beat = result.score.time(at: b.index).beatTicks
+                tick = Int((Double((c.left - b.contentX) / max(0.1, b.x1 - b.contentX)) * Double(capacity) / Double(beat)).rounded()) * beat
+            }
+            if tick < capacity {
+                result.score.setClef(c.clef, part: part, staff: staff, measure: b.index, tick: tick)
+            } else if b.index + 1 < result.score.measures.count {
+                result.score.setClef(c.clef, part: part, staff: staff, measure: b.index + 1)
+            }
+        }
+    }
+
+    /// Dois ou mais acidentes na ordem de uma armadura, escritos lado a lado.
+    private func keySignature(_ units: [InkUnit]) -> (fifths: Int, x: CGFloat, units: [InkUnit])? {
+        for symbol in [InkSymbol.sharp, .flat] {
+            let row = units.filter { $0.symbol == symbol }.sorted { $0.center.x < $1.center.x }
+            guard (2...7).contains(row.count), zip(row, row.dropFirst()).allSatisfy({ (0.45...2.2).contains($1.center.x - $0.center.x) }) else { continue }
+            let clef = clefs.last { $0.x < row[0].center.x }?.clef ?? .treble
+            let fits = zip(row, clef.keyPositions(sharps: symbol == .sharp)).allSatisfy { u, position in
+                let y = symbol == .flat ? u.bounds.maxY - 0.55 : u.center.y
+                return abs(y - CGFloat(8 - position) / 2) < 0.85
+            }
+            guard fits else { continue }
+            // Dois acidentes podem ser de um acorde: aí cada um tem a sua nota ao lado.
+            let end = row.last!.center.x
+            let own = row.count { u in items.contains { $0.x > end && $0.x < end + 3.8 && $0.heads.contains { abs($0.y - u.center.y) < 0.9 } } }
+            if own == row.count { continue }
+            return (symbol == .sharp ? row.count : -row.count, row[0].center.x, row)
+        }
+        return nil
     }
 
     /// Decide de qual haste é cada cabeça. Com notas juntas, uma haste encosta em duas cabeças, e a certa é a que fica
@@ -489,7 +578,7 @@ private struct StaffJob {
     // MARK: Montagem
 
     private func head(_ u: InkUnit) -> Head {
-        let clef = result.score.clef(part: part, staff: staff, measure: box(at: u.center.x).index)
+        let clef = clefs.last { $0.x < u.center.x }?.clef ?? result.score.clef(part: part, staff: staff, measure: box(at: u.center.x).index)
         let position = Int((8 - 2 * u.center.y).rounded())
         return Head(step: clef.bottomLineStep + position, x: u.center.x, y: u.center.y, bounds: u.bounds, open: u.symbol == .openHead,
             slash: u.strokes.count == 1 && u.strokes[0].straightness > 0.85)

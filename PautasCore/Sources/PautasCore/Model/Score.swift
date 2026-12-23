@@ -91,11 +91,19 @@ public struct Event: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Mudança de clave depois do início do compasso.
+public struct ClefChange: Codable, Hashable, Sendable {
+    public var tick: Int
+    public var clef: Clef
+}
+
 public struct StaffMeasure: Codable, Hashable, Sendable {
     /// Até duas vozes por pauta. Voz vazia equivale a pausa de compasso.
     public var voices: [[Event]]
     /// Mudança de clave no início do compasso.
     public var clef: Clef?
+    /// Mudanças no meio do compasso, em ordem.
+    public var clefs: [ClefChange]?
 
     public init(voices: [[Event]] = [[], []], clef: Clef? = nil) {
         self.voices = voices
@@ -225,7 +233,10 @@ public struct Score: Codable, Hashable, Sendable {
         let events = parts.lazy.flatMap(\.staves).joined().flatMap(\.voices).joined()
         let ok =
             !measures.isEmpty && parts.allSatisfy { p in !p.staves.isEmpty && p.staves.allSatisfy { $0.count == measures.count } }
-            && parts.lazy.flatMap(\.staves).joined().allSatisfy { $0.voices.count == 2 }
+            && parts.lazy.flatMap(\.staves).joined().allSatisfy { m in
+                m.voices.count == 2 && (m.clefs ?? []).allSatisfy { $0.tick > 0 && $0.tick < ticksPerQuarter * 512 }
+                    && zip(m.clefs ?? [], (m.clefs ?? []).dropFirst()).allSatisfy { $0.tick < $1.tick }
+            }
             && events.allSatisfy { e in
                 (0...2).contains(e.duration.dots) && (e.duration.tuplet.map { (2...15).contains($0.actual) && (1...15).contains($0.normal) } ?? true)
                     && e.notes.allSatisfy { (0...80).contains($0.pitch.step) && (-2...2).contains($0.pitch.alter) }
@@ -257,8 +268,21 @@ public struct Score: Codable, Hashable, Sendable {
         return key(at: measure).written(forTransposition: instrument.transposeSemitones)
     }
 
-    public func clef(part: Int, staff: Int, measure: Int) -> Clef {
-        parts[part].staves[staff][...measure].last { $0.clef != nil }?.clef ?? .treble
+    /// Clave em vigor em um instante. O padrão é o começo do compasso.
+    public func clef(part: Int, staff: Int, measure: Int, tick: Int = 0) -> Clef {
+        let o = clefOrigin(part: part, staff: staff, measure: measure, tick: tick)
+        let m = parts[part].staves[staff][o.measure]
+        return (o.tick == 0 ? m.clef : m.clefs?.first { $0.tick == o.tick }?.clef) ?? .treble
+    }
+
+    /// Onde foi escrita a clave em vigor em um instante.
+    public func clefOrigin(part: Int, staff: Int, measure: Int, tick: Int = 0) -> (measure: Int, tick: Int) {
+        let staves = parts[part].staves[staff]
+        for m in (0...measure).reversed() {
+            if let c = staves[m].clefs?.last(where: { m < measure || $0.tick <= tick }) { return (m, c.tick) }
+            if staves[m].clef != nil { return (m, 0) }
+        }
+        return (0, 0)
     }
 
     public func location(of id: UUID) -> Location? {

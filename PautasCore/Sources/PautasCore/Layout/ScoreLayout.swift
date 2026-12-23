@@ -81,8 +81,21 @@ public struct MeasureBox: Sendable {
     }
 }
 
+/// Clave desenhada, com o instante em que ela aparece.
+public struct ClefBox: Sendable {
+    public var part: Int
+    public var staff: Int
+    public var measure: Int
+    public var tick: Int
+    public var clef: Clef
+    public var rect: CGRect
+}
+
 public struct SystemBox: Sendable {
     public var staves: [StaffBox]
+    public var clefs: [ClefBox] = []
+    /// Armaduras e fórmulas desenhadas, por compasso.
+    public var signatures: [(measure: Int, rect: CGRect)] = []
     public var measures: [MeasureBox]
     public var events: [EventBox]
     public var top: CGFloat
@@ -152,6 +165,23 @@ public struct ScoreLayout: Sendable {
         public var staff: Int
         public var staffTop: CGFloat
         public var measure: MeasureBox
+    }
+
+    /// Clave tocada.
+    public func clef(page: Int, _ p: CGPoint) -> ClefBox? {
+        guard pages.indices.contains(page) else { return nil }
+        return pages[page].systems.lazy.flatMap(\.clefs).first { $0.rect.insetBy(dx: -0.3 * space, dy: -0.3 * space).contains(p) }
+    }
+
+    /// Compasso cuja armadura ou fórmula foi tocada.
+    public func signature(page: Int, _ p: CGPoint) -> Int? {
+        guard pages.indices.contains(page) else { return nil }
+        return pages[page].systems.lazy.flatMap(\.signatures).first { $0.rect.contains(p) }?.measure
+    }
+
+    /// Clave que vale para o que se escreve em um ponto.
+    public func clef(page: Int, hit: Hit, x: CGFloat) -> Clef {
+        pages[page].systems[hit.system].clefs.last { $0.part == hit.part && $0.staff == hit.staff && $0.rect.midX < x }?.clef ?? .treble
     }
 
     /// Pauta e compasso mais próximos de um ponto.
