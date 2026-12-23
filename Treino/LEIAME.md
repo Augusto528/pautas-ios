@@ -7,4 +7,7 @@ O mesmo arquivo é usado pela versão Android.
 - Acerto de 93,7% com 20 pessoas que ficaram fora do treino, medido pelo script.
 - **Licença**: os autores não informam a licença do HOMUS. Consulte-os antes de uma distribuição comercial do app.
 
+Para somar as amostras exportadas em "Treinar com minha letra", junte os arquivos `.json` numa pasta e passe-a no fim:
+`python treinar.py <pasta HOMUS> <saida.bin> 12 <pasta de amostras>`. Os dois apps exportam no mesmo formato (`InkTraining.swift`).
+
 A rasterização em `SymbolNet.swift` precisa ser idêntica à de `treinar.py`.

@@ -23,33 +23,6 @@ enum Tool: String, CaseIterable {
     }
 }
 
-/// Exemplos da caligrafia do usuário, comuns a todos os projetos.
-@MainActor @Observable
-final class Handwriting {
-    static let shared = Handwriting()
-    private(set) var samples: [InkTemplate]
-    @ObservationIgnored private let url = URL.applicationSupportDirectory.appending(path: "caligrafia.json")
-
-    private init() {
-        samples = (try? JSONDecoder().decode([InkTemplate].self, from: Data(contentsOf: url))) ?? []
-    }
-
-    func add(_ sample: InkTemplate) {
-        samples.append(sample)
-        save()
-    }
-
-    func remove(_ symbol: InkSymbol) {
-        samples.removeAll { $0.symbol == symbol }
-        save()
-    }
-
-    private func save() {
-        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(samples).write(to: url, options: .atomic)
-    }
-}
-
 /// Estado de uma partitura aberta. Toda mudança passa por `edit`, que cuida de desfazer, diagramar e salvar.
 @MainActor @Observable
 final class Editor {
@@ -195,7 +168,7 @@ final class Editor {
 
     func write(_ strokes: [InkStroke], page: Int) {
         let all = (pendingInk[page] ?? []) + strokes
-        let result = InkInterpreter(handwriting: Handwriting.shared.samples).interpret(all, score: score, layout: layout, page: page, voice: voice)
+        let result = InkInterpreter(Handwriting.shared.profile).interpret(all, score: score, layout: layout, page: page, voice: voice)
         pendingInk[page] = result.leftover.isEmpty ? nil : result.leftover
         apply(result.score)
     }
@@ -204,9 +177,10 @@ final class Editor {
 
     /// Ensina que os traços pendentes de uma página formam um símbolo e tenta de novo.
     func teach(_ symbol: InkSymbol, page: Int) {
-        guard let ink = pendingInk[page] else { return }
+        guard let ink = pendingInk[page], let first = ink.first?.points.first else { return }
         let space = layout.space
-        Handwriting.shared.add(InkTemplate(symbol, ink.map { s in InkStroke(s.points.map { CGPoint(x: $0.x / space, y: $0.y / space) }) }))
+        let top = layout.hit(page: page, first)?.staffTop ?? first.y
+        Handwriting.shared.add(InkSample(symbol: symbol, strokes: ink.map { s in InkStroke(s.points.map { CGPoint(x: $0.x / space, y: ($0.y - top) / space) }) }))
         write([], page: page)
     }
 

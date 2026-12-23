@@ -263,12 +263,13 @@ struct HandwritingView: View {
                         }
                     }
                 } footer: { Text("Com o dedo ligado, use dois dedos para rolar a página.") }
-                Section("Minha caligrafia") {
-                    let groups = Dictionary(grouping: Handwriting.shared.samples, by: \.symbol)
-                    if groups.isEmpty { Text("Quando um traço não for reconhecido, diga o que ele é e o Pautas aprende.").foregroundStyle(.secondary) }
-                    ForEach(groups.keys.sorted { $0.name < $1.name }, id: \.self) { s in
-                        LabeledContent(s.name, value: "\(groups[s]!.count)").swipeActions { Button("Esquecer", role: .destructive) { Handwriting.shared.remove(s) } }
-                    }
+                Section {
+                    Toggle("Usar o que aprendeu com a minha letra", isOn: Bindable(Handwriting.shared).enabled)
+                    LabeledContent("Amostras guardadas", value: "\(Handwriting.shared.samples.count)")
+                } header: {
+                    Text("Minha letra")
+                } footer: {
+                    Text("Quando um traço não for reconhecido, diga o que ele é e o Pautas aprende. Para ensinar tudo de uma vez, use \"Treinar com minha letra\" na biblioteca.")
                 }
                 Section("Créditos") {
                     Text("Fonte musical Bravura, da Steinberg (SIL Open Font License). Sons: GeneralUser GS, de S. Christian Collins. Rede de reconhecimento treinada com o conjunto HOMUS, de J. Calvo-Zaragoza e J. Oncina.")

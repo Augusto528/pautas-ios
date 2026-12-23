@@ -22,6 +22,7 @@ As partituras ficam no app Arquivos, em **No Meu iPad > Pautas**. Faça uma cóp
 ## Usar
 
 - **Escrever:** escolha o lápis na barra da esquerda e escreva sobre a pauta. Depois de uma pausa curta, os traços viram notação. Os que o app não entender ficam em laranja, e você pode dizer o que são para ele aprender a sua letra.
+- **Treinar com minha letra** (na biblioteca, área separada das partituras): copie as figuras pedidas, inclusive colcheias ligadas, acordes, pontos e pausas. Com umas três rodadas, o app ajusta o reconhecedor à sua letra dentro do próprio iPad e mostra quantas amostras acertava antes e quantas acerta depois. O botão para usar ou não o ajuste fica ali mesmo. "Exportar amostras" gera um arquivo sem o seu nome, que pode ser usado no treino geral.
 - **Rolar e ampliar:** um dedo rola, dois dedos ampliam. Em *Mais > Escrita à mão* dá para escrever também com o dedo.
 - **Editar:** toque numa nota para selecionar e arraste para cima ou para baixo para mudar a altura. Segure e arraste para selecionar uma área. A barra de baixo muda duração, acidentes, articulações, dinâmica, ligaduras, quiálteras e textos.
 - **Inserir sem escrever à mão:** a ferramenta *Inserir nota* coloca a figura escolhida onde você tocar.

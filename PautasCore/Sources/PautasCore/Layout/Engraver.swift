@@ -12,6 +12,8 @@ struct Engraver {
 
     private let margin: CGFloat = 36
     private let headWidth: CGFloat = 1.18
+    /// A cabeça da semibreve é bem mais larga que as outras.
+    private func headWidth(_ e: Event) -> CGFloat { e.duration.value == .whole ? CGFloat(Glyph.noteheadWhole.metrics.width) : headWidth }
     private let lanes: [(part: Int, staff: Int)]
     private var measures: [MeasureSpec] = []
     /// Onde cada evento termina uma ligadura ou regulador, para achar o alvo pelo id.
@@ -118,8 +120,8 @@ struct Engraver {
         }
         let columns = accidentalColumns(e, accidentals)
         let left = columns.isEmpty ? 0 : (columns.map { $0.x + 1.2 }.max()! - 0.9) * sp + 0.3 * sp
-        var right = headWidth * sp
-        if hasSeconds(e) { right += headWidth * sp }
+        var right = headWidth(e) * sp
+        if hasSeconds(e) { right += headWidth(e) * sp }
         if second { right += 0.4 * sp }
         if e.duration.dots > 0 { right += (0.4 + 0.55 * CGFloat(e.duration.dots)) * sp }
         if e.duration.value.flags > 0 { right += 0.5 * sp }
@@ -723,21 +725,22 @@ struct Engraver {
         let hasStem = value.hasStem
         if hasStem, p.tip == nil { p.tip = naturalTip(p) }
         let displaced = displacedHeads(p)
-        var headRight = p.x + headWidth * sp
+        let wide = headWidth(e)
+        var headRight = p.x + wide * sp
         for (i, position) in p.positions.enumerated() {
-            let x = p.x + displaced[i] * (headWidth - 0.08) * sp
-            headRight = max(headRight, x + headWidth * sp)
+            let x = p.x + displaced[i] * (wide - 0.08) * sp
+            headRight = max(headRight, x + wide * sp)
             let step = e.notes[i].pitch.step
             let glyph: Glyph =
                 instrument.usesCross(e.notes[i].pitch) ? .noteheadX : value == .whole ? .noteheadWhole : value == .half ? .noteheadHalf : .noteheadBlack
             // Linhas suplementares antes da cabeça.
-            for l in stride(from: -2, through: position, by: -2) { ledger(&pen, x, l, id) }
-            for l in stride(from: 10, through: position, by: 2) { ledger(&pen, x, l, id) }
+            for l in stride(from: -2, through: position, by: -2) { ledger(&pen, x, l, id, wide) }
+            for l in stride(from: 10, through: position, by: 2) { ledger(&pen, x, l, id, wide) }
             add(.glyph(glyph, CGPoint(x: x, y: y(position)), scale: 1), step: step)
         }
         for a in accidentalColumns(e, accidentals) {
             let g: Glyph = [-2: .doubleFlat, -1: .flat, 0: .natural, 1: .sharp, 2: .doubleSharp][a.alter]!
-            let extra = displaced.contains(-1) ? headWidth : 0
+            let extra = displaced.contains(-1) ? wide : 0
             add(.glyph(g, CGPoint(x: p.x - (a.x + extra) * sp, y: y(p.positions[a.note])), scale: 1), step: e.notes[a.note].pitch.step)
         }
         var dotted = Set<Int>()
@@ -768,10 +771,10 @@ struct Engraver {
         pen.cover(p.bottom)
     }
 
-    private func ledger(_ pen: inout StaffPen, _ x: CGFloat, _ position: Int, _ id: UUID) {
+    private func ledger(_ pen: inout StaffPen, _ x: CGFloat, _ position: Int, _ id: UUID, _ width: CGFloat) {
         pen.items.append(
             DrawItem(
-                op: .line(CGPoint(x: x - 0.35 * sp, y: y(position)), CGPoint(x: x + (headWidth + 0.35) * sp, y: y(position)), width: 0.16 * sp),
+                op: .line(CGPoint(x: x - 0.35 * sp, y: y(position)), CGPoint(x: x + (width + 0.35) * sp, y: y(position)), width: 0.16 * sp),
                 event: id))
     }
 
@@ -790,9 +793,9 @@ struct Engraver {
         let heads = zip(p.positions, displaced).enumerated().map { i, h in
             EventBox.Head(
                 step: p.event.notes[i].pitch.step,
-                rect: CGRect(x: p.x + h.1 * headWidth * sp, y: y(h.0) - 0.5 * sp, width: headWidth * sp, height: sp))
+                rect: CGRect(x: p.x + h.1 * headWidth(p.event) * sp, y: y(h.0) - 0.5 * sp, width: headWidth(p.event) * sp, height: sp))
         }
-        let width = p.event.isRest ? CGFloat(restGlyph(p.event.duration.value).metrics.width) : headWidth
+        let width = p.event.isRest ? CGFloat(restGlyph(p.event.duration.value).metrics.width) : headWidth(p.event)
         return EventBox(
             id: p.event.id, location: p.location, tick: p.tick, ticks: p.event.ticks,
             rect: CGRect(x: p.x, y: p.top, width: width * sp, height: max(sp, p.bottom - p.top)), heads: heads, stemUp: p.up,

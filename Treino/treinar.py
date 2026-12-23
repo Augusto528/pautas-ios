@@ -1,6 +1,6 @@
 """Treina o classificador de símbolos manuscritos do Pautas.
 
-Uso: python train.py <pasta HOMUS> <saida.bin> [epocas]
+Uso: python treinar.py <pasta HOMUS> <saida.bin> [epocas] [pasta de amostras exportadas]
 Dataset: HOMUS 2.0 (https://github.com/apacha/OMR-Datasets). Só os pesos vão para o app.
 A rasterização precisa ser idêntica à de core/.../recognition/SymbolNet.kt.
 """
@@ -48,6 +48,17 @@ def load(root):
             S.append((L[0], s))
         q = np.median([np.ptp(np.concatenate(s)[:,1]) for l,s in S if l == 'Quarter-Note'])/3.5  # escala: px por espaço
         out.append([(l,[t/q for t in s]) for l,s in S])
+    return out
+
+def exported(folder):
+    """Amostras exportadas pelos apps. Cada arquivo é um escritor; grupos e nomes fora das classes ficam de fora."""
+    out = []
+    for f in sorted(glob.glob(f'{folder}/*.json')):
+        d = json.load(open(f, encoding='utf-8'))
+        assert d['formato'] == 'pautas-amostras' and d['versao'] == 1, f
+        S = [(a['simbolo'], [np.array(t, float).reshape(-1, 2) for t in a['tracos'] if t]) for a in d['amostras'] if a.get('simbolo') in CLASSES]
+        S = [(l, s) for l, s in S if s]
+        if S: out.append(S)
     return out
 
 def raster(strokes):
@@ -134,7 +145,8 @@ def build(W, aug, seed):
 def main():
     import jax, jax.numpy as jnp, optax
     root, out = sys.argv[1:3]; ep = int(sys.argv[3]) if len(sys.argv) > 3 else 12
-    W = load(root); tr, te = W[:80], W[80:]   # escritores 81-100 nunca vistos no treino
+    extra = exported(sys.argv[4]) if len(sys.argv) > 4 else []
+    W = load(root); tr, te = W[:80] + extra, W[80:]   # escritores 81-100 nunca vistos no treino
     Xt, Zt, Yt = build(te, 0, 9); X, Z, Y = build(tr, 8, 100)
     print('treino', X.shape, 'teste', Xt.shape, flush=True)
     rng = np.random.default_rng(0); N = len(CLASSES)

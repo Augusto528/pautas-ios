@@ -12,9 +12,9 @@ public struct InkResult: Sendable {
 
 /// Junta as peças reconhecidas em música: cabeça + haste + bandeirola vira colcheia, e a posição decide altura e tempo.
 public struct InkInterpreter: Sendable {
-    private let classifier: InkClassifier
+    let classifier: InkClassifier
 
-    public init(handwriting: [InkTemplate] = []) { classifier = InkClassifier(user: handwriting) }
+    public init(_ profile: InkProfile = InkProfile()) { classifier = InkClassifier(profile) }
 
     public func interpret(_ strokes: [InkStroke], score: Score, layout: ScoreLayout, page: Int, voice: Int) -> InkResult {
         var result = InkResult(score: score, leftover: [], symbols: [], touched: [])

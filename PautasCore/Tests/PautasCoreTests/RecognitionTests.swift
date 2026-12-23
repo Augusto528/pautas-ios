@@ -105,7 +105,7 @@ struct Hand {
         var hand = Hand(seed: seed, sloppiness: sloppiness)
         body(&hand)
         let strokes = hand.strokes.map { s in InkStroke(s.points.map { CGPoint(x: box.contentX + $0.x * l.space, y: top + $0.y * l.space) }) }
-        return InkInterpreter(handwriting: user).interpret(strokes, score: score, layout: l, page: page, voice: 0)
+        return InkInterpreter(InkProfile(templates: user)).interpret(strokes, score: score, layout: l, page: page, voice: 0)
     }
 
     func empty(_ measures: Int = 2, key: Int = 0) -> Score { violin(Array(repeating: [], count: measures), key: key) }
@@ -429,8 +429,9 @@ struct Hand {
         let s = violin([[Event(Duration(.whole), pitches: [Pitch("G", 4), Pitch("B", 4), Pitch("D", 5)])], []])
         let l = ScoreLayout(s)
         let head = l.pages[0].systems[0].events[0].heads[0].rect
+        #expect(abs(head.width / l.space - 1.688) < 0.01)
         let x = Double((head.maxX - l.locate(measure: 0)!.box.contentX) / l.space)
-        let r = write(s) { h in h.strokes = [InkStroke([CGPoint(x: x + 0.1, y: 2.4), CGPoint(x: x + 0.1, y: -2.1)])] }
+        let r = write(s) { h in h.strokes = [InkStroke([CGPoint(x: x + 0.3, y: 2.4), CGPoint(x: x + 0.3, y: -2.1)])] }
         #expect(describe(r.score, 0) == "G4+B4+D5:2", "\(r.symbols)")
     }
 
