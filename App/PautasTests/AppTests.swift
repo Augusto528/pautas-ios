@@ -90,16 +90,12 @@ import UIKit
             }
         }
         let p = try #require(head)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { ctx in
-            UIColor.white.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-            ctx.cgContext.translateBy(x: -(p.x + 0.6 * layout.space), y: -p.y)
-            ScoreRenderer.draw(page, space: layout.space, in: ctx.cgContext)
-        }
-        let data = try #require(image.cgImage?.dataProvider?.data as Data?)
-        #expect(data[0] < 60 && data[1] < 60)
+        var pixel: UInt8 = 255
+        let ctx = try #require(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        ctx.translateBy(x: -(p.x + 0.6 * layout.space), y: -p.y + 0.5)
+        ScoreRenderer.draw(page, space: layout.space, in: ctx)
+        ctx.flush()
+        #expect(pixel < 60)
     }
 
     @Test func pdfPages() throws {
