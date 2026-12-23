@@ -56,9 +56,10 @@ import UIKit
         let rack = try SoundRack(instruments: score().parts.map(\.instrument), click: true)
         let q = AVAudioSequencer(audioEngine: rack.engine)
         try q.load(from: MIDIFile.export(score(), metronome: true), options: [])
-        #expect(q.tracks.count == 3)
-        // Só o violino toca. As outras faixas são o piano vazio e o metrônomo de dois compassos.
-        #expect(q.tracks[0].lengthInBeats > 0)
+        // A faixa de andamento pode aparecer antes das partes. Só o violino e o metrônomo tocam aqui.
+        let parts = q.tracks.suffix(3).map { $0.lengthInBeats }
+        #expect(q.tracks.count >= 3)
+        #expect(parts[0] > 3 && parts[2] > 3, "\(parts)")
     }
 
     @Test func playbackAdvancesAndPauses() async throws {
@@ -72,6 +73,33 @@ import UIKit
         #expect(t > ticksPerQuarter && !e.player.isPlaying)
         try await Task.sleep(for: .milliseconds(200))
         #expect(e.player.tick == t)
+    }
+
+    /// Escrever texto antes não pode deslocar os símbolos musicais.
+    @Test func glyphsStayInPlaceAfterText() throws {
+        let layout = ScoreLayout(score())
+        var page = layout.pages[0]
+        var head: CGPoint?
+        page.items = page.items.filter {
+            switch $0.op {
+            case .text: return true
+            case .glyph(.noteheadBlack, let p, _) where head == nil:
+                head = p
+                return true
+            default: return false
+            }
+        }
+        let p = try #require(head)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            ctx.cgContext.translateBy(x: -(p.x + 0.6 * layout.space), y: -p.y)
+            ScoreRenderer.draw(page, space: layout.space, in: ctx.cgContext)
+        }
+        let data = try #require(image.cgImage?.dataProvider?.data as Data?)
+        #expect(data[0] < 60 && data[1] < 60)
     }
 
     @Test func pdfPages() throws {

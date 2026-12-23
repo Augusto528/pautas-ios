@@ -27,7 +27,7 @@ struct EditorView: View {
     var body: some View {
         NavigationStack {
             CanvasHost(editor: editor, fingerDraws: fingerDraws, delay: delay)
-                .ignoresSafeArea(edges: .horizontal)
+                .ignoresSafeArea()
                 .overlay(alignment: .leading) { ToolRail(editor: editor).padding(.leading, 12) }
                 .overlay(alignment: .top) { InkHelp(editor: editor).padding(.top, 10) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -117,19 +117,22 @@ struct EditorView: View {
     /// Atalhos de teclado, sem ocupar a tela.
     private var shortcuts: some View {
         ZStack {
-            Button("Desfazer", action: editor.undo).keyboardShortcut("z")
-            Button("Refazer", action: editor.redo).keyboardShortcut("z", modifiers: [.command, .shift])
-            Button("Copiar", action: editor.copy).keyboardShortcut("c")
-            Button("Recortar", action: editor.cut).keyboardShortcut("x")
-            Button("Colar", action: editor.paste).keyboardShortcut("v")
-            Button("Selecionar tudo", action: editor.selectAll).keyboardShortcut("a")
-            Button("Apagar", action: editor.deleteSelection).keyboardShortcut(.delete, modifiers: [])
-            Button("Tocar", action: editor.togglePlay).keyboardShortcut(.space, modifiers: [])
-            Button("Subir") { editor.move(steps: 1) }.keyboardShortcut(.upArrow, modifiers: [])
-            Button("Descer") { editor.move(steps: -1) }.keyboardShortcut(.downArrow, modifiers: [])
+            key("Desfazer", "z", .command, editor.undo)
+            key("Refazer", "z", [.command, .shift], editor.redo)
+            key("Copiar", "c", .command, editor.copy)
+            key("Recortar", "x", .command, editor.cut)
+            key("Colar", "v", .command, editor.paste)
+            key("Selecionar tudo", "a", .command, editor.selectAll)
+            key("Apagar", .delete, [], editor.deleteSelection)
+            key("Tocar", .space, [], editor.togglePlay)
+            key("Subir", .upArrow, []) { editor.move(steps: 1) }
+            key("Descer", .downArrow, []) { editor.move(steps: -1) }
         }
         .opacity(0)
-        .accessibilityHidden(true)
+    }
+
+    private func key(_ name: String, _ key: KeyEquivalent, _ modifiers: EventModifiers, _ action: @escaping () -> Void) -> some View {
+        Button("Atalho: \(name)", action: action).keyboardShortcut(key, modifiers: modifiers).accessibilityHidden(true)
     }
 
     // MARK: Exportação
