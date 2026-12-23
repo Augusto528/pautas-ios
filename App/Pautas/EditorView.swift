@@ -6,7 +6,7 @@ struct EditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("dedoEscreve") private var fingerDraws = false
-    @AppStorage("esperaDaEscrita") private var delay = 0.8
+    @AppStorage("esperaDaEscrita") private var delay = 1.2
     @State private var sheet: SheetKind?
     @State private var export: ExportItem?
     @State private var exporting = false

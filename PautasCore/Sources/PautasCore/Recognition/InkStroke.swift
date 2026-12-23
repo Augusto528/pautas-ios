@@ -21,6 +21,18 @@ public struct InkStroke: Codable, Equatable, Sendable {
         return r
     }
 
+    /// Voltas completas da caneta, com sinal: uma espiral acumula, um ziguezague se anula.
+    var turns: CGFloat {
+        let p = resampled(40)
+        var total: CGFloat = 0
+        for i in 2..<p.count {
+            let a = CGPoint(x: p[i - 1].x - p[i - 2].x, y: p[i - 1].y - p[i - 2].y)
+            let b = CGPoint(x: p[i].x - p[i - 1].x, y: p[i].y - p[i - 1].y)
+            total += atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)
+        }
+        return total / (2 * .pi)
+    }
+
     var length: CGFloat { zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) } }
 
     /// Distância entre as pontas dividida pelo comprimento: 1 = reta.
@@ -102,4 +114,20 @@ public struct InkStroke: Codable, Equatable, Sendable {
 
 extension Array where Element == InkStroke {
     var bounds: CGRect { dropFirst().reduce(first?.bounds ?? .zero) { $0.union($1.bounds) } }
+}
+
+/// Raio do maior vazio dentro da elipse que cerca os traços, em relação ao menor semieixo.
+/// Perto de 1 é cabeça vazia. Perto de 0 é cabeça preenchida, seja em espiral, vaivém ou risco.
+func hollowness(_ strokes: [InkStroke], _ b: CGRect) -> CGFloat {
+    let radius = min(b.width, b.height) / 2
+    guard radius > 0.05 else { return 0 }
+    let points = strokes.flatMap { $0.resampled(48) }
+    var best: CGFloat = 0
+    for ix in -3...3 {
+        for iy in -3...3 where ix * ix + iy * iy <= 9 {
+            let c = CGPoint(x: b.midX + b.width * 0.5 * CGFloat(ix) / 5, y: b.midY + b.height * 0.5 * CGFloat(iy) / 5)
+            best = max(best, points.map { hypot($0.x - c.x, $0.y - c.y) }.min() ?? 0)
+        }
+    }
+    return best / radius
 }

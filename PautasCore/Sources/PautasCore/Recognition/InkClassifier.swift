@@ -43,13 +43,18 @@ struct InkClassifier: Sendable {
         var best = Array(repeating: CGFloat.infinity, count: n + 1)
         var choice = Array(repeating: (start: 0, units: [InkUnit]?.none), count: n + 1)
         best[0] = 0
+        let role = roles(strokes)
+        // Nota inteira num traço só também não se junta com as vizinhas.
+        let whole = strokes.indices.map { frame(strokes[$0], []) != nil || composite(strokes[$0], [])?.contains { $0.symbol == .filledHead } == true }
         for end in 1...n {
             for start in max(0, end - 5)..<end {
                 let slice = Array(strokes[start..<end])
                 if slice.count > 1, !isCompact(slice) { continue }
-                let c = candidate(slice, first: start, digits: allowDigitsOnStaff)
-                var cost = best[start] + (c?.cost ?? Self.unknownCost * CGFloat(end - start)) + 0.12
-                if slice.count > 1, takesStem(slice, beside: [start - 1, end].filter(strokes.indices.contains).map { strokes[$0] }) { cost += 0.5 }
+                // Haste e barra que já servem a uma nota não são pedaço de acidente, clave ou pausa.
+                let fixed = slice.count == 1 ? role[start] : nil
+                if slice.count > 1, (start..<end).contains(where: { role[$0] != nil || whole[$0] }) { continue }
+                let c = fixed.map { Candidate(cost: 0.1, units: [InkUnit($0, slice, sources: [start])]) } ?? candidate(slice, first: start, digits: allowDigitsOnStaff)
+                let cost = best[start] + (c?.cost ?? Self.unknownCost * CGFloat(end - start)) + 0.12
                 if cost < best[end] {
                     best[end] = cost
                     choice[end] = (start, c?.units)
@@ -80,17 +85,41 @@ struct InkClassifier: Sendable {
 
     /// Passadas sobre a mesma cabeça têm quase o mesmo centro. Cabeças vizinhas de um acorde, não.
     private func isOneHead(_ s: [InkStroke], _ b: CGRect) -> Bool {
-        if b.width < 2, b.height < 1.4 { return true }
-        return b.width < Self.largestHead.width && b.height < Self.largestHead.height && s.allSatisfy { abs($0.bounds.midY - b.midY) < 0.2 * b.height }
+        let small = b.width < 2 && b.height < 1.4
+        guard small || (b.width < Self.largestHead.width && b.height < Self.largestHead.height) else { return false }
+        return s.allSatisfy { abs($0.bounds.midX - b.midX) < (small ? 0.3 : 0.2) * b.width && abs($0.bounds.midY - b.midY) < (small ? 0.35 : 0.2) * b.height }
     }
 
-    /// Haste encostada em uma cabeça vizinha pertence à nota, não a um acidente ou clave.
-    private func takesStem(_ s: [InkStroke], beside neighbours: [InkStroke]) -> Bool {
-        neighbours.contains { n in
-            guard geometric(n).contains(where: { $0.0 == .filledHead || $0.0 == .openHead }) else { return false }
-            let near = n.bounds.insetBy(dx: -0.25, dy: -0.25)
-            return s.contains { $0.bounds.height > 2.6 && $0.straightness > 0.93 && near.intersects($0.bounds.insetBy(dx: -0.01, dy: 0)) }
+    /// Acha hastes ligadas a cabeças e barras ligadas a essas hastes, olhando todos os traços de uma vez.
+    private func roles(_ strokes: [InkStroke]) -> [InkSymbol?] {
+        var role = [InkSymbol?](repeating: nil, count: strokes.count)
+        guard strokes.count > 1 else { return role }
+        let heads = strokes.filter { k in geometric(k).contains { $0.0 == .filledHead || $0.0 == .openHead } && k.straightness < 0.85 }.map(\.bounds)
+        for (i, k) in strokes.enumerated() where k.bounds.height > 2.3 && k.straightness > 0.96 && k.bounds.width < 0.35 * k.bounds.height {
+            let b = k.bounds
+            // A cabeça fica em uma das pontas: à esquerda da ponta de baixo ou à direita da de cima.
+            if heads.contains(where: { h in
+                b.midX > h.minX - 0.45 && b.midX < h.maxX + 0.45 && min(abs(b.maxY - h.midY), abs(b.minY - h.midY)) < 0.9
+            }) { role[i] = .stem }
         }
+        // Ponta livre de cada haste, e até onde uma barra pode cruzá-la.
+        var tips = strokes.indices.filter { role[$0] == .stem }.map { i -> (x: CGFloat, y: ClosedRange<CGFloat>) in
+            let s = strokes[i].bounds
+            let up = heads.contains { h in s.midX > h.minX - 0.45 && s.midX < h.maxX + 0.45 && abs(s.maxY - h.midY) < 0.9 }
+            return range(s, up: up)
+        }
+        func range(_ s: CGRect, up: Bool) -> (x: CGFloat, y: ClosedRange<CGFloat>) {
+            (s.midX, up ? s.minY - 1.3...s.minY + 0.6 * s.height : s.maxY - 0.6 * s.height...s.maxY + 1.3)
+        }
+        for units in strokes.compactMap({ composite($0, []) }) {
+            guard let stem = units.first(where: { $0.symbol == .stem }), let head = units.first(where: { $0.symbol == .filledHead }) else { continue }
+            tips.append(range(stem.bounds, up: head.center.y > stem.center.y))
+        }
+        for (i, k) in strokes.enumerated() where role[i] == nil && k.bounds.width > 1 && k.straightness > 0.9 && k.bounds.height < 0.7 * k.bounds.width {
+            let b = k.bounds
+            if tips.count(where: { $0.x > b.minX - 0.7 && $0.x < b.maxX + 0.7 && $0.y.contains(b.midY) }) > 1 { role[i] = .beam }
+        }
+        return role
     }
 
     private func candidate(_ s: [InkStroke], first: Int, digits: Bool) -> Candidate? {
@@ -102,19 +131,19 @@ struct InkClassifier: Sendable {
         let b = s.bounds
         if s.count == 1 {
             for (symbol, cost) in geometric(s[0]) { offer(cost, [InkUnit(symbol, s, sources: sources)]) }
-            if let units = composite(s[0], sources) { offer(0.16 + 0.04 * CGFloat(units.count), units) }
+            if let units = frame(s[0], sources) { offer(0.1, units) } else if let units = composite(s[0], sources) { offer(0.16 + 0.04 * CGFloat(units.count), units) }
         }
         if s.count == 2, let wedge = twoLineWedge(s) { offer(0.3, [InkUnit(wedge, s, sources: sources)]) }
         // Duas passadas para encher a mesma cabeça.
         if s.count <= 4, s.count > 1, b.width > 0.5, isOneHead(s, b), s.reduce(0, { $0 + $1.length }) / (b.width + b.height) > 2 {
-            offer(0.3, [InkUnit(isFlat(b) ? .barRest : .filledHead, s, sources: sources)])
+            offer(0.3, [InkUnit(isFlat(b) ? .barRest : hollowness(s, b) > 0.68 ? .openHead : .filledHead, s, sources: sources)])
         }
 
         guard max(b.width, b.height) > 0.55 else { return best }
         // Uma cabeça preenchida nunca é pedaço de clave, pausa ou número.
         let hasHead = s.count > 1 && s.contains { k in
             let b = k.bounds
-            return b.width > 0.7 && b.height > 0.5 && b.height < Self.largestHead.height && b.width < Self.largestHead.width && k.length / (b.width + b.height) > 2.6
+            return b.width > 0.7 && b.height > 0.5 && b.height < Self.largestHead.height && b.width < Self.largestHead.width && k.length / (b.width + b.height) > 1.7 && hollowness([k], b) < 0.6
         }
         guard !hasHead else { return best }
         let cloud = PointCloud(s)
@@ -122,7 +151,9 @@ struct InkClassifier: Sendable {
         var support: [InkSymbol: CGFloat] = [:]
         for (p, symbol) in zip(network, SymbolNet.symbols) { if let symbol { support[symbol] = CGFloat(p) } }
 
-        for (symbol, p) in support where p > 0.5 && fits(symbol, b, s.count, digits: digits) { offer(0.06 + 0.9 * (1 - p), [InkUnit(symbol, s, sources: sources)]) }
+        // Se a cabeça é cheia ou vazia, quem sabe é a geometria: a rede confunde as duas quando sobra um furinho.
+        let filled = s.count == 1 && geometric(s[0]).contains { $0.0 == .filledHead } || s.count > 1 && hollowness(s, b) < 0.6
+        for (symbol, p) in support where p > 0.5 && !(symbol == .openHead && filled) && fits(symbol, b, s.count, digits: digits) { offer(0.06 + 0.9 * (1 - p), [InkUnit(symbol, s, sources: sources)]) }
 
         for t in templates where fits(t.symbol, b, s.count, digits: digits) {
             let symbol = t.symbol
@@ -184,9 +215,13 @@ struct InkClassifier: Sendable {
         if w > 1.9 || h > 1.9, s.reversals >= 5, density > 1.8, s.isZigzag { return [(.scribble, 0.02)] }
 
         if w >= 0.5, w <= Self.largestHead.width, h <= Self.largestHead.height {
-            if density > 2.05, h >= 0.25 {
-                out.append((isFlat(b) ? .barRest : .filledHead, density > 2.6 ? 0.1 : 0.25))
-            } else if density > 1.15, gap < 0.5 * size, h >= 0.45, h / w > 0.35 {
+            // Uma volta e meia já é encher a cabeça, mesmo sobrando um furinho no meio.
+            // A primeira volta já tem a largura toda, ao contrário das curvas de uma letra.
+            let spiral = abs(s.turns) > 1.42 && InkStroke(Array(s.resampled(40)[..<28])).bounds.width > 0.85 * w
+            let hollow = spiral ? 0 : hollowness([s], b)
+            if density > 1.45, h >= 0.25, hollow < 0.68 {
+                out.append((isFlat(b) ? .barRest : .filledHead, density > 2.6 || spiral ? 0.1 : 0.25))
+            } else if density > 1.15, hollow > 0.5, gap < 0.6 * size, h >= 0.4, h / w > 0.35 {
                 out.append((.openHead, 0.12 + 0.2 * gap / size))
             }
             // Cabeça como um risco curto e grosso.
@@ -229,6 +264,36 @@ struct InkClassifier: Sendable {
         if left < 0.45 * right { return .crescendo }
         if right < 0.45 * left { return .diminuendo }
         return nil
+    }
+
+    /// Haste e barra sem levantar a caneta: ⊓, ⊔ ou só um canto.
+    private func frame(_ s: InkStroke, _ sources: [Int]) -> [InkUnit]? {
+        guard s.bounds.width > 1, s.bounds.height > 2.2 else { return nil }
+        let p = s.resampled(64)
+        // A barra vai do primeiro ao último trecho deitado.
+        let flat = (0..<61).filter { abs(p[$0 + 3].x - p[$0].x) > abs(p[$0 + 3].y - p[$0].y) }
+        guard let first = flat.first, let last = flat.last.map({ $0 + 3 }) else { return nil }
+        let corners = (first > 3 ? [0] : []) + [first > 3 ? first + 1 : 0, last < 60 ? last - 1 : 63] + (last < 60 ? [63] : [])
+        guard corners.count > 2 else { return nil }
+        let pieces = zip(corners, corners.dropFirst()).map { InkStroke(Array(p[$0...$1])) }
+        var units: [InkUnit] = []
+        for k in pieces {
+            guard k.straightness > 0.93 else { return nil }
+            let b = k.bounds
+            if b.height > 1.8, b.width < 0.35 * b.height {
+                units.append(InkUnit(.stem, [k], sources: sources))
+            } else if b.width > 1, b.height < 0.6 * b.width {
+                units.append(InkUnit(.beam, [k], sources: sources))
+            } else {
+                return nil
+            }
+        }
+        let shape = units.map(\.symbol)
+        guard shape == [.stem, .beam, .stem] || shape == [.stem, .beam] || shape == [.beam, .stem] else { return nil }
+        // A barra sai de uma ponta das hastes: as duas ficam do mesmo lado dela.
+        let beam = units.first { $0.symbol == .beam }!
+        let sides = units.filter { $0.symbol == .stem }.map { $0.center.y > beam.center.y }
+        return Set(sides).count == 1 ? units : nil
     }
 
     /// Nota escrita sem levantar a caneta: acha a haste dentro do traço e classifica o que sobra em cada ponta.

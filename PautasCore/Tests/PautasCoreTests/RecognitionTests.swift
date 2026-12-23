@@ -77,7 +77,7 @@ struct Hand {
     }
     mutating func line(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) {
         // Em linhas longas a mão erra as pontas, não a proporção.
-        let k = InkStroke([(x1 + r(0.35), y1 + r(0.35)), (x2 + r(0.35), y2 + r(0.35))]).resampled(24)
+        let k = InkStroke([(x1 + r(0.35), y1 + r(0.35)), (x2 + r(0.35), y2 + r(0.35))]).resampled(max(3, Int(hypot(x2 - x1, y2 - y1) * 5)))
         strokes.append(InkStroke(k.map { CGPoint(x: $0.x + r(0.04), y: $0.y + r(0.04)) }))
     }
 
@@ -111,6 +111,7 @@ struct Hand {
     func empty(_ measures: Int = 2, key: Int = 0) -> Score { violin(Array(repeating: [], count: measures), key: key) }
 
     /// Taxa de acerto em várias "mãos", com o primeiro erro para diagnóstico.
+    @discardableResult
     func accuracy(_ name: String, _ expected: String, score: Score? = nil, measure: Int = 0, atLeast: Double = 0.9, staff: Int = 0, _ body: (inout Hand) -> Void) {
         var good = 0
         var failures: [String: Int] = [:]
@@ -434,5 +435,125 @@ struct Hand {
             h.strokes = [InkStroke((spiral + (0..<20).map { (0.6, -Double($0) * 0.18) }).map { CGPoint(x: 3 + $0.0, y: 2 + $0.1) })]
         }
         #expect(describe(r.score, 0) == "B4:4", "\(r.symbols)")
+    }
+
+    // MARK: Figuras juntas
+
+    enum Order: CaseIterable { case noteByNote, headsStemsBeam, stemsFirst, beamFirst, frame, fused }
+
+    /// Cabeça cheia apressada: espiral, vaivém deitado ou risco grosso, de tamanho variável.
+    static func hurriedFilled(_ h: inout Hand, _ x: Double, _ y: Double) {
+        let k = Double.random(in: 0.8...1.25, using: &h.random)
+        switch Int.random(in: 0...2, using: &h.random) {
+        case 0: h.draw([Hand.ellipse(0.58 * k, 0.42 * k, turns: 2.4)], x: x, y: y)
+        case 1:
+            h.draw([(0...7).map { i in ((i % 2 == 0 ? -0.5 : 0.5) * k * (0.75 + 0.25 * sin(Double(i) / 7 * .pi)), (Double(i) / 7 - 0.5) * 0.7 * k) }], x: x, y: y)
+        default: h.draw([Hand.ellipse(0.55 * k, 0.4 * k, turns: 1.7, from: 2)], x: x, y: y)
+        }
+    }
+
+    /// Grupo ligado por barra, com as notas a `gap` espaços uma da outra.
+    static func group(_ h: inout Hand, x: Double, _ positions: [Int], gap: Double, beams: Int = 1, order: Order, up: Bool = true) {
+        let d = up ? 1.0 : -1.0
+        let xs = positions.indices.map { x + Double($0) * gap }
+        let ys = positions.map(Hand.y)
+        let tip = up ? ys.min()! - 3 : ys.max()! + 3
+        func side(_ i: Int) -> Double { xs[i] + 0.55 * d + h.r(0.18) }
+        func stem(_ i: Int) {
+            let sx = side(i)
+            h.line(sx, ys[i] - h.r(0.3), sx + h.r(0.15), tip + h.r(0.3))
+        }
+        func beam() {
+            for b in 0..<beams { h.line(xs[0] + 0.55 * d, tip + Double(b) * 0.75 * d, xs.last! + 0.55 * d, tip + Double(b) * 0.75 * d + h.r(0.3)) }
+        }
+        switch order {
+        case .noteByNote:
+            for i in xs.indices {
+                hurriedFilled(&h, xs[i], ys[i])
+                stem(i)
+            }
+            beam()
+        case .headsStemsBeam:
+            for i in xs.indices { hurriedFilled(&h, xs[i], ys[i]) }
+            for i in xs.indices { stem(i) }
+            beam()
+        case .stemsFirst:
+            for i in xs.indices { stem(i) }
+            beam()
+            for i in xs.indices { hurriedFilled(&h, xs[i], ys[i]) }
+        case .beamFirst:
+            beam()
+            for i in xs.indices {
+                stem(i)
+                hurriedFilled(&h, xs[i], ys[i])
+            }
+        case .frame:
+            // Primeira haste, barra e última haste num traço só.
+            for i in xs.indices { hurriedFilled(&h, xs[i], ys[i]) }
+            let n = xs.count - 1
+            let corners = [(side(0), ys[0]), (xs[0] + 0.55 * d, tip + h.r(0.25)), (xs[n] + 0.55 * d, tip + h.r(0.25)), (side(n), ys[n])]
+            h.strokes.append(InkStroke(InkStroke(corners).resampled(60).map { CGPoint(x: $0.x + h.r(0.04), y: $0.y + h.r(0.04)) }))
+            for i in xs.indices.dropFirst().dropLast() { stem(i) }
+            for b in 1..<max(1, beams) { h.line(xs[0] + 0.55 * d, tip + Double(b) * 0.75 * d, xs[n] + 0.55 * d, tip + Double(b) * 0.75 * d) }
+        case .fused:
+            // Cabeça e haste sem levantar a caneta.
+            for i in xs.indices {
+                h.draw([Hand.ellipse(0.55, 0.4, turns: 2) + [(0.55 * d, 0), (0.6 * d, tip - ys[i])]], x: xs[i], y: ys[i])
+            }
+            beam()
+        }
+    }
+
+    @Test func tightGroups() {
+        for order in Order.allCases {
+            for gap in [1.7, 2.3] {
+                accuracy("2 colcheias \(order) \(gap)", "G4:8 A4:8") { h in RecognitionTests.group(&h, x: 3, [2, 3], gap: gap, order: order) }
+                accuracy("4 colcheias \(order) \(gap)", "G4:8 B4:8 A4:8 G4:8") { h in RecognitionTests.group(&h, x: 3, [2, 4, 3, 2], gap: gap, order: order) }
+                accuracy("4 semicolcheias \(order) \(gap)", "G4:16 A4:16 B4:16 A4:16") { h in
+                    RecognitionTests.group(&h, x: 3, [2, 3, 4, 3], gap: gap, beams: 2, order: order)
+                }
+                accuracy("colcheias para baixo \(order) \(gap)", "D5:8 E5:8 D5:8") { h in RecognitionTests.group(&h, x: 3, [6, 7, 6], gap: gap, order: order, up: false) }
+            }
+        }
+    }
+
+    @Test func tightNotesAndChords() {
+        accuracy("semínimas juntas", "G4:4 A4:4 B4:4") { h in
+            for (i, p) in [2, 3, 4].enumerated() {
+                RecognitionTests.hurriedFilled(&h, 3 + Double(i) * 1.9, Hand.y(p))
+                h.line(3.55 + Double(i) * 1.9, Hand.y(p), 3.6 + Double(i) * 1.9, Hand.y(p) - 3.2)
+            }
+        }
+        for (name, chord, expected) in [("terça", [2, 4], "G4+B4:4"), ("tríade", [2, 4, 6], "G4+B4+D5:4"), ("sexta", [1, 6], "F4+D5:4"), ("quarta", [3, 6], "A4+D5:4")] {
+            for stemFirst in [false, true] {
+                accuracy("acorde \(name) \(stemFirst)", expected) { h in
+                    func stem(_ h: inout Hand) { h.line(3.6, Hand.y(chord[0]), 3.65, Hand.y(chord.last!) - 3) }
+                    if stemFirst { stem(&h) }
+                    for p in chord { RecognitionTests.hurriedFilled(&h, 3, Hand.y(p)) }
+                    if !stemFirst { stem(&h) }
+                }
+            }
+        }
+        accuracy("acorde de mínimas", "G4+B4:2") { h in
+            RecognitionTests.hurried(&h, 3, 2)
+            RecognitionTests.hurried(&h, 3, 4)
+            h.line(3.6, Hand.y(2), 3.65, Hand.y(4) - 3)
+        }
+        accuracy("acorde de semibreves", "G4+B4:1") { h in
+            RecognitionTests.hurried(&h, 3, 2)
+            RecognitionTests.hurried(&h, 3, 4)
+        }
+        accuracy("acordes ligados", "G4+B4:8 A4+C5:8") { h in
+            for (i, c) in [[2, 4], [3, 5]].enumerated() {
+                for p in c { RecognitionTests.hurriedFilled(&h, 3 + Double(i) * 2.4, Hand.y(p)) }
+                h.line(3.6 + Double(i) * 2.4, Hand.y(c[0]), 3.6 + Double(i) * 2.4, -1.2)
+            }
+            h.line(3.6, -1.2, 6, -1.2)
+        }
+        accuracy("colcheia pontuada e semicolcheia", "G4:8. A4:16") { h in
+            RecognitionTests.group(&h, x: 3, [2, 3], gap: 3, order: .noteByNote)
+            h.draw([[(0, 0), (1.05, 0)]], x: 5.5, y: -0.15)
+            RecognitionTests.hurriedDot(&h, 4.3, Hand.y(2) - 0.1)
+        }
     }
 }

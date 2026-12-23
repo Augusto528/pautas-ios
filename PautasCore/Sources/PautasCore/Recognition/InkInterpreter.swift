@@ -80,8 +80,8 @@ private struct StaffJob {
         var flags = 0
         var dots = 0
         var isRest: Bool { heads.isEmpty }
-        /// Só figuras de cabeça cheia recebem bandeirola.
-        var canBeam: Bool { tip != nil && (isNew ? heads.contains { !$0.open } : event.duration.value.rawValue >= 2) }
+        /// Só figuras de cabeça cheia recebem bandeirola. Numa nota nova, a bandeirola prova que a cabeça era cheia.
+        var canBeam: Bool { tip != nil && (isNew || event.duration.value.rawValue >= 2) }
     }
     private var items: [Item] = []
     private var strokes: [InkStroke] = []
@@ -183,8 +183,10 @@ private struct StaffJob {
         let headSources = Set(heads.flatMap(\.sources))
         var free = heads.map(head)
         var bars: [CGFloat] = []
-        for s in stems {
-            var attached = free.indices.filter { touches(s, free[$0].bounds) }
+        let owned = claim(stems, free)
+        var taken = Set<Int>()
+        for (k, s) in stems.enumerated() {
+            var attached = owned[k]
             // Risco na ponta oposta à cabeça é bandeirola, não outra cabeça.
             var strayFlags: [Int] = []
             if let anchor = attached.first(where: { !free[$0].slash }) {
@@ -196,9 +198,9 @@ private struct StaffJob {
                 item.stem = s.bounds
                 let up = item.heads.reduce(0) { $0 + $1.y } / CGFloat(item.heads.count) > s.center.y
                 item.tip = CGPoint(x: s.center.x, y: up ? s.bounds.minY : s.bounds.maxY)
-                notes.append(item)
                 item.flags = strayFlags.count
-                for i in (attached + strayFlags).sorted(by: >) { free.remove(at: i) }
+                notes.append(item)
+                taken.formUnion(attached + strayFlags)
                 use(s)
             } else if let i = items.firstIndex(where: { $0.heads.contains { touches(s, $0.bounds) } }) {
                 // Haste acrescentada a uma nota já convertida: semibreve vira mínima.
@@ -209,6 +211,7 @@ private struct StaffJob {
                 use(s)
             }
         }
+        free = free.indices.filter { !taken.contains($0) }.map { free[$0] }
         for h in free {
             if let i = notes.firstIndex(where: { n in abs(n.x - h.x) < 0.8 }) { notes[i].heads.append(h) } else { notes.append(newItem([h])) }
         }
@@ -249,7 +252,7 @@ private struct StaffJob {
             guard lines.allSatisfy({ l in items.filter { $0.canBeam && beam(l, covers: $0) }.count > 1 }) else { continue }
             units.replaceSubrange(k...k, with: lines)
         }
-        for u in of(.beam) where !used.isSuperset(of: u.sources) {
+        for u in of(.beam) where !heads.contains(where: { $0.bounds == u.bounds }) {
             let covered = items.indices.filter { i in items[i].canBeam && beam(u, covers: items[i]) }
             if covered.count > 1 || (covered.count == 1 && u.bounds.width < 3.5) {
                 for i in covered { items[i].flags += 1 }
@@ -388,12 +391,46 @@ private struct StaffJob {
         result.leftover += original.indices.filter { !used.contains($0) }.map { original[$0] }
     }
 
+    /// Decide de qual haste é cada cabeça. Com notas juntas, uma haste encosta em duas cabeças, e a certa é a que fica
+    /// na ponta dela: à esquerda da ponta de baixo ou à direita da de cima.
+    private func claim(_ stems: [InkUnit], _ heads: [Head]) -> [[Int]] {
+        var owned = [[Int]](repeating: [], count: stems.count)
+        var pairs: [(cost: CGFloat, stem: Int, head: Int)] = []
+        for (k, s) in stems.enumerated() {
+            for (i, h) in heads.enumerated() where touches(s, h.bounds) {
+                let x = s.center.x
+                let up = abs(s.bounds.maxY - h.y)
+                let down = abs(s.bounds.minY - h.y)
+                let costs = [abs(x - h.bounds.maxX) + 0.6 * up, abs(x - h.bounds.minX) + 0.6 * down, abs(x - h.x) + 0.6 * min(up, down) + 0.3]
+                pairs.append((costs.min()! + (h.slash ? 0.6 : 0), k, i))
+            }
+        }
+        var free = Set(heads.indices)
+        for p in pairs.sorted(by: { $0.cost < $1.cost }) where owned[p.stem].isEmpty && free.contains(p.head) {
+            owned[p.stem] = [p.head]
+            free.remove(p.head)
+        }
+        // As outras cabeças de um acorde ficam alinhadas com a primeira. Uma segunda fica ao lado dela.
+        let first = owned
+        for i in free.sorted() {
+            let h = heads[i]
+            let options = stems.indices.filter { k in
+                guard let a = first[k].first.map({ heads[$0] }), touches(stems[k], h.bounds) else { return false }
+                return abs(h.x - a.x) < 0.8 || (abs(h.x - a.x) < 1.4 && abs(h.y - a.y) < 0.75) || h.slash
+            }
+            if let k = options.min(by: { abs(heads[first[$0][0]].x - h.x) < abs(heads[first[$1][0]].x - h.x) }) { owned[k].append(i) }
+        }
+        return owned
+    }
+
     /// Um borrão pequeno é ponto quando acompanha uma cabeça maior, e cabeça quando é o que a haste tem.
     private func separateDots(_ units: inout [InkUnit]) {
         func size(_ r: CGRect) -> CGFloat { max(r.width, r.height) }
         let blobs = units.indices.filter { [.filledHead, .openHead, .dot].contains(units[$0].symbol) }
         let heads = blobs.map { units[$0].bounds } + items.flatMap { $0.heads.map(\.bounds) }
         let stems = units.filter { $0.symbol == .stem }
+        // Quem é a cabeça principal de alguma haste não é ponto, por menor que seja.
+        let main = Set(claim(stems, blobs.map { head(units[$0]) }).compactMap(\.first).map { blobs[$0] })
         for i in blobs where size(units[i].bounds) < 0.85 {
             let b = units[i].bounds
             let larger = heads.filter { size($0) > 1.35 * size(b) }
@@ -401,7 +438,7 @@ private struct StaffJob {
             if units[i].symbol == .dot {
                 let owned = stems.contains { s in touches(s, b) && !larger.contains { touches(s, $0) } }
                 if size(b) > 0.4, !follows, owned { units[i].symbol = .filledHead }
-            } else if follows {
+            } else if follows, !main.contains(i) {
                 units[i].symbol = .dot
             }
         }
@@ -492,7 +529,8 @@ private struct StaffJob {
         for item in items.filter(\.isNew).sorted(by: { $0.x < $1.x }) {
             var e = item.event
             if !item.isRest {
-                let open = item.heads.contains(where: \.open)
+                // Cabeças do mesmo acorde têm o mesmo preenchimento: vale a maioria.
+                let open = item.flags == 0 && item.heads.count(where: \.open) * 2 > item.heads.count
                 let base = open ? (item.stem == nil ? 0 : 1) : 2 + item.flags
                 e.duration.value = NoteValue(rawValue: min(6, base))!
                 e.notes = Event(e.duration, item.heads.map { Note(Pitch(step: $0.step, alter: $0.alter ?? 0)) }).notes
