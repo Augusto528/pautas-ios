@@ -40,10 +40,15 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Enviar"].waitForExistence(timeout: 10))
         app.buttons["Enviar"].firstMatch.tap()
         app.buttons["Escolher partituras"].firstMatch.tap()
-        XCTAssert(app.staticTexts["Demonstração (2)"].waitForExistence(timeout: 10))
-        app.buttons["Todas"].firstMatch.tap()
+        let bar = app.navigationBars["Enviar partituras"]
+        XCTAssert(bar.waitForExistence(timeout: 10))
+        // O botão da linha junta o título e a data em um rótulo só.
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demonstração (2)")).firstMatch
+        let listed = copy.waitForExistence(timeout: 10)
+        bar.buttons["Todas"].tap()
         shot("34-enviar")
-        app.navigationBars["Enviar partituras"].buttons["Enviar"].tap()
+        XCTAssert(listed && bar.buttons["Enviar"].isEnabled)
+        bar.buttons["Enviar"].tap()
         XCTAssert(app.alerts.buttons["Não, enviar"].waitForExistence(timeout: 5))
         shot("35-conferir")
         app.alerts.buttons["Não, enviar"].tap()
