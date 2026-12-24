@@ -10,7 +10,7 @@ enum ScoreRenderer {
         var color = UIColor(named: "Selecao") ?? .tintColor
     }
 
-    static func draw(_ page: PageLayout, space: CGFloat, in ctx: CGContext, clip: CGRect? = nil, highlight: Highlight = Highlight()) {
+    static func draw(_ page: PageLayout, space: CGFloat, in ctx: CGContext, highlight: Highlight = Highlight()) {
         var fonts: [CGFloat: CTFont] = [:]
         func font(_ scale: CGFloat) -> CTFont {
             if let f = fonts[scale] { return f }
@@ -28,7 +28,6 @@ enum ScoreRenderer {
             let color = selected ? marked : ink
             switch item.op {
             case .glyph(let g, let p, let scale):
-                if let clip, abs(p.y - clip.midY) > clip.height / 2 + 12 * space * max(1, scale) { continue }
                 let f = font(scale)
                 guard var glyph = glyph(g, f) else { continue }
                 ctx.setFillColor(color)

@@ -132,6 +132,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         pencil.delegate = self
         addInteraction(pencil)
         updateInput()
+        editor.commitInk = { [weak self] in self?.commitInk() }
     }
 
     required init?(coder: NSCoder) { fatalError("não usado") }
@@ -253,7 +254,6 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     }
 
     private func append(_ count: Int) {
-        commitInk()
         untouched = false
         editor.edit { $0.appendMeasures(count) }
         // A tela só recebe a partitura nova no próximo ciclo do SwiftUI.
@@ -321,7 +321,11 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { timer?.invalidate() }
 
-    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { waitForMore() }
+    // Um traço cancelado, como o do começo de uma pinça, para o relógio e não muda o desenho.
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { waitForMore() }
+
+    private func waitForMore() {
         guard !canvas.drawing.strokes.isEmpty else { return }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in

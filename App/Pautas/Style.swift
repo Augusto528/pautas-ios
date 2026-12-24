@@ -27,15 +27,15 @@ enum Style {
 
 /// Começo da música em uma linha só, em qualquer cor.
 enum Incipit {
-    /// A primeira parte que tem notas, desde o primeiro compasso escrito.
+    /// A primeira parte que tem notas.
     static func image(_ score: Score, space: CGFloat, width: CGFloat, height: CGFloat) -> UIImage? {
         let part = score.parts.firstIndex { p in p.staves.joined().contains { $0.voices.contains { $0.contains { !$0.isRest } } } } ?? 0
         guard score.parts.indices.contains(part) else { return nil }
-        var s = score
+        var s = score.opening(40)
         s.title = ""
         s.composer = ""
         s.subtitle = nil
-        s.parts = [score.parts[part]]
+        s.parts = [s.parts[part]]
         s.landscape = true
         s.staffSpace = 5.2
         let layout = ScoreLayout(s)

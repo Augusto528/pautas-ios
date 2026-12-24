@@ -48,9 +48,7 @@ public enum Glyph: UInt32, CaseIterable, Sendable {
     case staccatissimoAbove = 0xE4A6
     case staccatissimoBelow = 0xE4A7
     case marcatoAbove = 0xE4AC
-    case marcatoBelow = 0xE4AD
     case fermataAbove = 0xE4C0
-    case fermataBelow = 0xE4C1
     case restWhole = 0xE4E3
     case restHalf = 0xE4E4
     case restQuarter = 0xE4E5
@@ -149,9 +147,7 @@ public enum Glyph: UInt32, CaseIterable, Sendable {
         .staccatissimoAbove: M(0.408, 0.004, -0.008, 0.4, 1.172),
         .staccatissimoBelow: M(0.408, 0.004, -1.18, 0.4, 0),
         .marcatoAbove: M(0.944, -0.004, -0.004, 0.94, 1.012),
-        .marcatoBelow: M(0.944, -0.004, -1.016, 0.94, 0),
         .fermataAbove: M(2.42, 0.012, -0.012, 2.42, 1.316),
-        .fermataBelow: M(2.42, 0.012, -1.328, 2.42, 0),
         .restWhole: M(1.132, 0, -0.54, 1.128, 0.036),
         .restHalf: M(1.132, 0, -0.008, 1.128, 0.568),
         .restQuarter: M(1.08, 0.004, -1.5, 1.08, 1.492),

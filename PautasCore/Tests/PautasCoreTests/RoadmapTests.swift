@@ -177,7 +177,7 @@ import Testing
         _ = try a.create(s, in: a.root)
         try a.createFolder("Coral São José", in: a.root)
         _ = try a.create(other, in: a.root.appendingPathComponent("Coral São José"))
-        let zip = try a.exportAll()
+        let zip = try a.exportAll().data
         #expect(try Set(Zip.files(zip).map(\.name)) == ["Canção.musicxml", "Coral São José/Valsa.musicxml"])
         func arrive(_ data: Data, _ choice: ScoreMatch.Choice? = nil) throws -> (ScoreMatch, ProjectStore.Arrival, [String]) {
             let r = try TravelingScore.read("x.zip", data)

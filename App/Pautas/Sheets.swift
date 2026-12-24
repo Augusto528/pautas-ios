@@ -127,6 +127,12 @@ struct MeasureView: View {
                             s.measures[m].length = on ? max(ticksPerQuarter / 2, used) : nil
                         }
                     }))
+                    if let length = info.length {
+                        let time = editor.score.time(at: m)
+                        let beat = ticksPerQuarter * 4 / time.unit
+                        let count = (Double(length) / Double(beat)).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "pt_BR")))
+                        Stepper(count == "1" ? "Duração: 1 tempo" : "Duração: \(count) tempos", value: .init(get: { length }, set: { v in editor.edit { $0.measures[m].length = v } }), in: beat / 2...time.ticks, step: beat / 2)
+                    }
                 }
                 Section("Andamento") {
                     Stepper("Semínima = \(Int(bpm))", value: $bpm, in: 20...300)
@@ -143,11 +149,12 @@ struct MeasureView: View {
                     Toggle("Começa repetição", isOn: .init(get: { info.repeatStart == true }, set: { on in editor.edit { $0.measures[m].repeatStart = on ? true : nil } }))
                     Picker("Termina repetição", selection: bind(\.repeatEnd)) {
                         Text("Não").tag(Int?.none)
-                        ForEach(2...4, id: \.self) { Text("Tocar \($0) vezes").tag(Int?.some($0)) }
+                        // Um arquivo importado pode pedir mais vezes.
+                        ForEach(2...max(4, info.repeatEnd ?? 2), id: \.self) { Text("Tocar \($0) vezes").tag(Int?.some($0)) }
                     }
                     Picker("Casa", selection: bind(\.ending)) {
                         Text("Nenhuma").tag([Int]?.none)
-                        ForEach(1...4, id: \.self) { Text("\($0)ª").tag([Int]?.some([$0])) }
+                        ForEach(endings, id: \.self) { e in Text(e.map { "\($0)ª" }.joined(separator: " e ")).tag([Int]?.some(e)) }
                     }
                     ForEach([Landmark.segno, .coda, .toCoda, .fine], id: \.self) { l in
                         Toggle(l.atStart ? "\(l.name) no começo" : "\(l.name) no fim", isOn: .init(get: { info.landmarks?.contains(l) == true }, set: { on in editor.edit { $0.measures[m].set(l, on) } }))
@@ -181,6 +188,12 @@ struct MeasureView: View {
                 rehearsal = info.rehearsal ?? ""
             }
         }
+    }
+
+    private var endings: [[Int]] {
+        let usual = [[1], [2], [3], [4], [1, 2]]
+        guard let own = info.ending, !usual.contains(own) else { return usual }
+        return usual + [own]
     }
 
     private func bind<T>(_ key: WritableKeyPath<MeasureInfo, T>) -> Binding<T> {
@@ -218,7 +231,7 @@ struct InfoView: View {
                             $0.title = title
                             $0.subtitle = subtitle.isEmpty ? nil : subtitle
                             $0.composer = composer
-                            $0.landscape = landscape
+                            $0.landscape = landscape ? true : nil
                             $0.staffSpace = automatic ? nil : space
                         }
                         dismiss()
@@ -240,10 +253,10 @@ struct InfoView: View {
 struct VersionsView: View {
     let editor: Editor
     @Environment(\.dismiss) private var dismiss
+    @State private var versions: [ProjectStore.Version] = []
 
     var body: some View {
         NavigationStack {
-            let versions = editor.store.versions(of: editor.score)
             List(versions) { v in
                 HStack {
                     VStack(alignment: .leading) {
@@ -256,7 +269,14 @@ struct VersionsView: View {
                         dismiss()
                     }
                 }
+                .swipeActions {
+                    Button("Apagar", role: .destructive) {
+                        do { try FileManager.default.removeItem(at: v.url) } catch { editor.message = error.localizedDescription }
+                        versions = editor.store.versions(of: editor.score)
+                    }
+                }
             }
+            .onAppear { versions = editor.store.versions(of: editor.score) }
             .overlay { if versions.isEmpty { ContentUnavailableView("Nenhuma versão salva", systemImage: "clock", description: Text("Use \"Salvar versão\" para guardar o estado atual.")) } }
             .onDesk()
             .navigationTitle("Versões")

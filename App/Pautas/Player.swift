@@ -33,7 +33,7 @@ final class Player {
     @ObservationIgnored private var score: Score?
     @ObservationIgnored private var loaded: [String] = []
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     init() {
         let center = NotificationCenter.default
@@ -51,6 +51,8 @@ final class Player {
         }
     }
 
+    deinit { for o in observers { NotificationCenter.default.removeObserver(o) } }
+
     /// Toca a partir de um instante da execução, até o fim ou até `end`.
     func play(_ score: Score, from start: Int = 0, to end: Int? = nil, countIn: Bool? = nil) {
         stop()
@@ -58,6 +60,8 @@ final class Player {
             try AVAudioSession.sharedInstance().setCategory(.playback)
             try AVAudioSession.sharedInstance().setActive(true)
             let performance = Performance(score)
+            // A partitura pode ter encolhido desde a última pausa.
+            let start = start < performance.totalTicks ? start : 0
             let (cut, lead) = performance.excerpt(from: start, to: end, countIn: countIn ?? countsIn ? score : nil)
             let ids = score.parts.map(\.instrumentID)
             if ids != loaded || engine == nil {
@@ -142,17 +146,23 @@ final class Player {
 
     /// Aplica volume, mudo e solo, também durante a reprodução.
     func updateMix(_ score: Score) {
-        let soloing = score.parts.contains(where: \.solo)
-        for (part, sampler) in zip(score.parts, samplers) {
-            sampler.volume = part.muted || (soloing && !part.solo) ? 0 : Float(part.volume)
-            sampler.pan = Float(part.pan)
-        }
+        samplers.mix(score)
     }
 
     /// Compasso e instante dentro dele, para o cursor na página.
     var position: (measure: Int, tick: Int)? {
         guard let performance, let bar = performance.bars.last(where: { $0.start <= tick }) else { return nil }
         return (bar.measure, min(tick - bar.start, bar.length))
+    }
+}
+
+extension [AVAudioUnitSampler] {
+    fileprivate func mix(_ score: Score) {
+        let soloing = score.parts.contains(where: \.solo)
+        for (part, sampler) in zip(score.parts, self) {
+            sampler.volume = part.muted || (soloing && !part.solo) ? 0 : Float(part.volume)
+            sampler.pan = Float(part.pan)
+        }
     }
 }
 
@@ -207,11 +217,7 @@ enum AudioExport {
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
         let chunk: AVAudioFrameCount = 4096
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: chunk)
-        let soloing = score.parts.contains(where: \.solo)
-        for (part, s) in zip(score.parts, rack.samplers) {
-            s.volume = part.muted || (soloing && !part.solo) ? 0 : Float(part.volume)
-            s.pan = Float(part.pan)
-        }
+        rack.samplers.mix(score)
         rack.piano.volume = 0.6
         try engine.start()
         defer { engine.stop() }
@@ -244,7 +250,6 @@ enum AudioExport {
         var now = 0
         var next = 0
         while now < end {
-            try Task.checkCancellation()
             while next < commands.count, commands[next].frame <= now {
                 let c = commands[next]
                 let s = c.sampler

@@ -229,7 +229,7 @@ public enum MIDIFile {
                         let us = payload[0] << 16 | payload[1] << 8 | payload[2]
                         if us > 0 { tempos.append((now, 60_000_000 / Double(us))) }
                     }
-                    if type == 0x58, count >= 2, payload[0] > 0, payload[1] <= 5 {
+                    if type == 0x58, count >= 2, (1...64).contains(payload[0]), payload[1] <= 5 {
                         times.append((now, TimeSignature(payload[0], 1 << payload[1])))
                     }
                     if type == 0x59, count >= 1 { keys.append((now, KeySignature(Int(Int8(truncatingIfNeeded: payload[0]))))) }
@@ -275,7 +275,7 @@ public enum MIDIFile {
         let key = keys.first { $0.0 == 0 }?.1 ?? KeySignature(0)
         var score = Score(
             title: title, instruments: instruments, measureCount: 1, time: first, key: key,
-            tempo: Tempo(bpm: (tempos.first?.1 ?? 120).rounded()))
+            tempo: Tempo(importing: (tempos.first?.1 ?? 120).rounded()))
 
         // Compassos até cobrir a música, com as mudanças arredondadas para a barra mais próxima.
         var starts = [0]
@@ -289,7 +289,7 @@ public enum MIDIFile {
             let until = from + Double(score.time(at: m).ticks) / Double(ticksPerQuarter)
             if let b = tempos.last(where: { $0.0 >= from - 0.1 && $0.0 < until - 0.1 })?.1 {
                 let current = score.measures[..<m].last { $0.tempo != nil }?.tempo?.bpm
-                if b.rounded() != current { score.measures[m].tempo = Tempo(bpm: b.rounded()) }
+                if b.rounded() != current { score.measures[m].tempo = Tempo(importing: b.rounded()) }
             }
         }
 
@@ -398,6 +398,11 @@ public enum MIDIFile {
         }
         score.dropBrokenTies()
     }
+}
+
+extension Tempo {
+    /// Arquivos de fora podem trazer andamentos que o projeto não aceita.
+    init(importing bpm: Double, beat: Duration = Duration(.quarter)) { self.init(bpm: max(5, min(600, bpm)), beat: beat) }
 }
 
 extension Data {

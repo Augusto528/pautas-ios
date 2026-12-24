@@ -86,13 +86,21 @@ public struct ScoreMatch: Identifiable, Sendable {
     public init(_ scores: [TravelingScore], existing: [TravelingScore]) {
         self.scores = scores
         titles = Set((existing + scores).map(\.titleKey))
-        var seen = existing.map { ($0, $0.music, false) }
+        var known: [UUID: Data] = [:]
+        // Ida e volta por MusicXML custa caro: só vale para quem tem o mesmo tamanho.
+        func same(_ a: TravelingScore, _ b: TravelingScore) -> Bool {
+            guard a.score.measures.count == b.score.measures.count, a.score.parts.count == b.score.parts.count else { return false }
+            for s in [a, b] where known[s.id] == nil { known[s.id] = s.music }
+            return known[a.id] == known[b.id]
+        }
+        var seen = existing.map { ($0, false) }
         for s in scores {
-            let music = s.music
-            if let i = seen.firstIndex(where: { $0.1 == music }) ?? seen.firstIndex(where: { $0.0.titleKey == s.titleKey }) {
-                twins[s.id] = Twin(same: seen[i].1 == music, other: seen[i].0, inBatch: seen[i].2)
+            if let twin = seen.first(where: { same($0.0, s) }) {
+                twins[s.id] = Twin(same: true, other: twin.0, inBatch: twin.1)
+            } else if let twin = seen.first(where: { $0.0.titleKey == s.titleKey }) {
+                twins[s.id] = Twin(same: false, other: twin.0, inBatch: twin.1)
             }
-            seen.append((s, music, true))
+            seen.append((s, true))
         }
     }
 

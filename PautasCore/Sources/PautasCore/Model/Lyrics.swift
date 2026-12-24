@@ -34,7 +34,7 @@ extension Score {
     /// Notas que recebem sílabas: da escolhida até o fim da voz, sem pausas nem continuações de ligadura.
     /// Com várias escolhidas, só elas.
     private func singable(_ ids: Set<UUID>) -> [Event] {
-        guard let first = ids.compactMap(location(of:)).min(by: { ($0.part, $0.staff, $0.voice, $0.measure, $0.index) < ($1.part, $1.staff, $1.voice, $1.measure, $1.index) })
+        guard let first = locations(ids).min(by: { ($0.part, $0.staff, $0.voice, $0.measure, $0.index) < ($1.part, $1.staff, $1.voice, $1.measure, $1.index) })
         else { return [] }
         var out: [Event] = []
         var tied = false
@@ -107,9 +107,10 @@ extension Score {
         concert = on ? true : nil
     }
 
-    /// Muda o tom da partitura inteira: notas, armaduras e cifras.
-    public mutating func transpose(semitones: Int) {
-        guard semitones != 0 else { return }
+    /// Muda o tom da partitura inteira: notas, armaduras e cifras. Falso, sem mudar nada, se alguma nota sairia da extensão do MIDI.
+    @discardableResult
+    public mutating func transpose(semitones: Int) -> Bool {
+        guard semitones != 0 else { return true }
         var new = self
         for m in measures.indices { new.measures[m].key = measures[m].key.map { $0.transposed(semitones) } }
         for p in parts.indices where !parts[p].instrument.isPercussion {
@@ -124,8 +125,13 @@ extension Score {
                 }
             }
         }
+        let fits = new.parts.allSatisfy { p in
+            p.instrument.isPercussion || p.staves.joined().allSatisfy { $0.voices.joined().allSatisfy { $0.notes.allSatisfy { (0...127).contains($0.pitch.midi) } } }
+        }
+        guard fits else { return false }
         new.dropBrokenTies()
         self = new
+        return true
     }
 
     /// Cópia com cada parte escrita como o instrumento lê, para partes avulsas e MusicXML.
