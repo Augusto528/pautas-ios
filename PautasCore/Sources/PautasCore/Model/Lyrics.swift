@@ -100,6 +100,7 @@ extension Score {
                             parts[p].staves[s][m].voices[v][i].transpose(steps: old.steps - new.steps, semitones: old.semitones - new.semitones)
                         }
                     }
+                    parts[p].staves[s][m].transposeChords(steps: old.steps - new.steps, semitones: old.semitones - new.semitones)
                 }
             }
         }
@@ -118,7 +119,42 @@ extension Event {
     mutating func transpose(steps: Int, semitones: Int) {
         for i in notes.indices { notes[i].pitch = notes[i].pitch.transposed(steps: steps, semitones: semitones) }
         for i in (grace?.notes ?? []).indices { grace!.notes[i].pitch = grace!.notes[i].pitch.transposed(steps: steps, semitones: semitones) }
-        chord = chord.map { ChordName.map($0) { $0.transposed(steps: steps, semitones: semitones) } }
+    }
+}
+
+extension StaffMeasure {
+    mutating func transposeChords(steps: Int, semitones: Int) {
+        chords = chords?.map { c in ChordMark(tick: c.tick, text: ChordName.map(c.text) { $0.transposed(steps: steps, semitones: semitones) }) }
+    }
+}
+
+extension Score {
+    /// Cifra em um instante. Nulo ou vazio tira a que estiver lá.
+    public mutating func setChord(_ text: String?, part: Int, staff: Int, measure: Int, tick: Int) {
+        var all = (parts[part].staves[staff][measure].chords ?? []).filter { $0.tick != tick }
+        if let text, !text.isEmpty { all.append(ChordMark(tick: tick, text: text)) }
+        parts[part].staves[staff][measure].chords = all.isEmpty ? nil : all.sorted { $0.tick < $1.tick }
+    }
+
+    /// A 0.11.0 guardava a cifra na nota.
+    mutating func moveOldChords() {
+        for p in parts.indices {
+            for s in parts[p].staves.indices {
+                for m in parts[p].staves[s].indices {
+                    for v in parts[p].staves[s][m].voices.indices {
+                        var tick = 0
+                        for i in parts[p].staves[s][m].voices[v].indices {
+                            let e = parts[p].staves[s][m].voices[v][i]
+                            if let c = e.chord {
+                                parts[p].staves[s][m].voices[v][i].chord = nil
+                                setChord(c, part: p, staff: s, measure: m, tick: tick)
+                            }
+                            tick += e.ticks
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

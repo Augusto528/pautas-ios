@@ -29,7 +29,9 @@ As partituras ficam no app Arquivos, em **No Meu iPad > Pautas**. Faça uma cóp
 - **Borracha:** na barra lateral, ou com o toque duplo ou aperto do Apple Pencil. Apaga só o que você toca: nota, clave, barra, acidente, ponto, ligadura, dinâmica e os demais sinais. Rabiscar com a caneta sobre o sinal também apaga. A clave e a fórmula do começo voltam ao padrão do instrumento e a 4/4, porque a partitura precisa delas.
 - **Claves, armaduras e fórmulas no meio da partitura:** escreva a clave em qualquer lugar do compasso, até entre duas notas. Tocar numa clave abre a alteração: tipo, linha da nota de referência, oitava e posição no compasso, ou remover. Tocar na armadura ou na fórmula abre as opções daquele compasso. As notas já escritas mantêm o som.
 - **Letra:** selecione a primeira nota e use *Texto > Letra*. Separe as sílabas com hífen (`ca-mi-nho`) e use `_` para prolongar. Cabem quatro estrofes.
-- **Cifras e apojaturas:** *Texto > Cifra* aceita `Am7`, `F#m7(b5)`, `G/B`. *Apojatura* fica no menu ao lado das articulações.
+- **Cifras:** escreva acima da pauta, com letras maiúsculas: `C`, `F#`, `Bb`, `Am7`, `C7M`, `B°`, `G/B`. A cifra vai para a nota logo abaixo ou, em compasso vazio, para o tempo mais próximo. O resto da cifra pode vir depois, ao lado: `Am` e então `7`. Escrever por cima troca, e rabiscar apaga. Para tipos mais longos, como `F#m7(b5)`, selecione a nota e use *Texto > Cifra*.
+- **Mais compassos:** o botão **+** depois da última barra acrescenta 4 compassos. Segure para escolher 1, 4, 8 ou 16.
+- **Apojaturas:** *Apojatura* fica no menu ao lado das articulações.
 - **Sons reais:** em *Partes visíveis*, quando há instrumento transpositor. O PDF das partes sai sempre como o músico lê.
 - **Compasso:** o botão da régua muda fórmula, armadura, clave, andamento, barras, repetições e casas do compasso do cursor.
 - **Tocar:** botões no alto. No menu do metrônomo ficam a velocidade e a opção de tocar a partir do cursor.
@@ -39,12 +41,12 @@ Um compasso com fundo vermelho tem música demais, e com fundo laranja tem músi
 
 ### O que dá para escrever à mão
 
-Figuras e pausas de semibreve a fusa, acordes, colchetes e barras, pontos, acidentes, ligaduras, claves, armaduras de dois ou mais acidentes, fórmulas de compasso, barras de compasso, articulações, dinâmica e reguladores. Rabiscar por cima apaga. Quiálteras, textos, letra, cifras, apojaturas e andamento são postos pelas ferramentas.
+Figuras e pausas de semibreve a fusa, acordes, colchetes e barras, pontos, acidentes, ligaduras, claves, armaduras de dois ou mais acidentes, fórmulas de compasso, barras de compasso, articulações, dinâmica, reguladores e cifras. Rabiscar por cima apaga. Quiálteras, textos, letra, apojaturas e andamento são postos pelas ferramentas.
 
 ## Limites conhecidos
 
 - O reconhecimento foi testado com traços simulados por programa, **não com um Apple Pencil de verdade**. Espere erros no começo. Ensinar os traços que falharem ajuda.
-- Até duas vozes por pauta. Não há fórmulas de compasso aditivas. Letra, cifras e apojaturas são postas pelos menus, não pela escrita à mão.
+- Até duas vozes por pauta. Não há fórmulas de compasso aditivas. Letra e apojaturas são postas pelos menus, não pela escrita à mão. À mão, as cifras vão até tipos como `m7`, `7M`, `6`, `9`, `11`, `13`, `°` e `+`, com ou sem baixo.
 - Os sons vêm de um banco SoundFont. São amostras de instrumentos reais, mas não têm as articulações de uma biblioteca orquestral profissional.
 - Importar MIDI exige adivinhar o ritmo, então confira o resultado. MusicXML é o formato mais fiel para trocar partituras com outros programas.
 

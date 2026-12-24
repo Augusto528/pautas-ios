@@ -29,8 +29,7 @@ struct EditorView: View {
             switch self {
             case .text: \.text
             case .expression: \.expression
-            case .chord: \.chord
-            case .version: nil
+            case .chord, .version: nil
             }
         }
     }
@@ -43,7 +42,7 @@ struct EditorView: View {
                 .overlay(alignment: .top) { InkHelp(editor: editor).padding(.top, 10) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     NotationBar(editor: editor) { kind in
-                        text = kind.field.flatMap { editor.selectedEvents.first?[keyPath: $0] } ?? ""
+                        text = kind == .chord ? editor.chord : kind.field.flatMap { editor.selectedEvents.first?[keyPath: $0] } ?? ""
                         textField = kind
                     } show: { sheet = $0 }
                 }
@@ -74,6 +73,7 @@ struct EditorView: View {
             TextField("Texto", text: $text)
             Button("OK") {
                 if let field = kind.field { return editor.setText(text, field) }
+                if kind == .chord { return editor.setChord(text) }
                 do { try editor.store.saveVersion(editor.score, label: text) } catch { editor.message = error.localizedDescription }
             }
             Button("Cancelar", role: .cancel) {}

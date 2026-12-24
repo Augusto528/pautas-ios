@@ -357,6 +357,9 @@ extension Score {
                 let clefs = parts[p].staves[s][measure].clefs ?? []
                 parts[p].staves[s][measure].clefs = nil
                 for c in clefs { setClef(c.clef, part: p, staff: s, measure: c.tick < tick ? measure : measure + 1, tick: c.tick < tick ? c.tick : c.tick - tick) }
+                let chords = parts[p].staves[s][measure].chords ?? []
+                parts[p].staves[s][measure].chords = nil
+                for c in chords { setChord(c.text, part: p, staff: s, measure: c.tick < tick ? measure : measure + 1, tick: c.tick < tick ? c.tick : c.tick - tick) }
                 for v in parts[p].staves[s][measure].voices.indices {
                     var onset = 0
                     let voice = parts[p].staves[s][measure].voices[v]
@@ -406,7 +409,8 @@ extension Score {
                 }
             }
         }
-        // As claves acompanham a música que mudou de compasso.
+        // As claves e as cifras acompanham a música que mudou de compasso.
+        var chords: [(p: Int, s: Int, at: Int, text: String)] = []
         var clefs: [(p: Int, s: Int, at: Int, clef: Clef)] = []
         for p in parts.indices {
             for s in parts[p].staves.indices {
@@ -418,6 +422,8 @@ extension Score {
                     }
                     clefs += (parts[p].staves[s][m].clefs ?? []).map { (p, s, start + $0.tick, $0.clef) }
                     parts[p].staves[s][m].clefs = nil
+                    chords += (parts[p].staves[s][m].chords ?? []).map { (p, s, start + $0.tick, $0.text) }
+                    parts[p].staves[s][m].chords = nil
                     start += capacity(at: m)
                 }
             }
@@ -425,7 +431,7 @@ extension Score {
         measures[measure].time = new
         for m in measure..<end { measures[m].length = nil }
         let longest = streams.map { $0.events.reduce(0) { $0 + $1.ticks } }.max() ?? 0
-        let needed = (longest + new.ticks - 1) / new.ticks
+        let needed = max((longest + new.ticks - 1) / new.ticks, (chords.map(\.at).max() ?? -1) / new.ticks + 1)
         let newEnd = max(end, measure + needed)
         if newEnd > end { insertMeasures(newEnd - end, at: end) }
         for c in clefs {
@@ -436,6 +442,7 @@ extension Score {
                 setClef(c.clef, part: c.p, staff: c.s, measure: newEnd)
             }
         }
+        for c in chords { setChord(c.text, part: c.p, staff: c.s, measure: measure + c.at / new.ticks, tick: c.at % new.ticks) }
         for s in streams {
             overwrite(part: s.p, staff: s.s, voice: s.v, measure: measure, offset: 0, with: s.events)
             // Compassos só de pausas voltam a ser vazios.
@@ -489,10 +496,14 @@ extension Score {
         // Pautas a mais só são descartadas quando vazias, para não perder música.
         for (s, staff) in parts[p].staves.enumerated() {
             if s >= part.staves.count {
-                guard staff.contains(where: { $0.voices.contains { !$0.isEmpty } }) else { continue }
+                guard staff.contains(where: { $0.voices.contains { !$0.isEmpty } || $0.chords != nil }) else { continue }
                 part.staves.append(staff)
             }
             for m in staff.indices {
+                part.staves[s][m].chords = staff[m].chords
+                if !old.isPercussion && !instrument.isPercussion {
+                    part.staves[s][m].transposeChords(steps: from.steps - to.steps, semitones: from.semitones - to.semitones)
+                }
                 part.staves[s][m].voices = staff[m].voices.map { voice in
                     voice.map { e in
                         var e = e
@@ -529,7 +540,13 @@ extension Score {
                 events += Event.rests(onset(l) - t) + [self[l]]
                 t = onset(l) + self[l].ticks
             }
-            return Clip.Lane(staff: key[0], voice: key[1], events: events)
+            // As cifras sobre as notas copiadas vão junto, contadas do começo do trecho.
+            let chords = group.flatMap { l -> [ChordMark] in
+                let own = onset(l)..<onset(l) + self[l].ticks
+                return (parts[l.part].staves[l.staff][l.measure].chords ?? []).filter { own.contains(starts[l.measure] + $0.tick) }
+                    .map { ChordMark(tick: starts[l.measure] + $0.tick - origin, text: $0.text) }
+            }
+            return Clip.Lane(staff: key[0], voice: key[1], events: events, chords: chords)
         }
         return Clip(lanes: lanes)
     }
@@ -557,6 +574,12 @@ extension Score {
             }
             let (p, s) = slots[base + lane.staff]
             overwrite(part: p, staff: s, voice: lane.voice, measure: measure, offset: offset, with: events)
+            for c in lane.chords ?? [] {
+                var m = measure
+                var tick = offset + c.tick
+                while m < measures.count, tick >= capacity(at: m) { (m, tick) = (m + 1, tick - capacity(at: m)) }
+                if m < measures.count { setChord(c.text, part: p, staff: s, measure: m, tick: tick) }
+            }
         }
         dropBrokenTies()
         return fresh
@@ -572,6 +595,7 @@ public struct Clip: Codable, Sendable {
         public var staff: Int
         public var voice: Int
         public var events: [Event]
+        var chords: [ChordMark]?
     }
     public var lanes: [Lane]
 }

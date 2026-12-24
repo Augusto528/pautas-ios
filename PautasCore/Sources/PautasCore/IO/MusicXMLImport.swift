@@ -117,7 +117,6 @@ extension MusicXML {
             var text: String?
             var expression: String?
             var wedge: (number: String, crescendo: Bool)?
-            var chord: String?
         }
 
         mutating func read(_ measures: [Node]) throws {
@@ -152,7 +151,9 @@ extension MusicXML {
                 case "direction": direction(child, m, &pending)
                 case "harmony":
                     let staff = max(0, min(staves - 1, (child.text("staff").flatMap(Int.init) ?? 1) - 1))
-                    if let c = chord(child) { pending[staff, default: Pending()].chord = c }
+                    let offset = (child.text("offset").flatMap(Double.init) ?? 0) / divisions
+                    let tick = cursor + (abs(offset) < 1000 ? Int((offset * Double(ticksPerQuarter)).rounded()) : 0)
+                    if let c = chord(child), (0..<ticksPerQuarter * 512).contains(tick) { score.setChord(c, part: part, staff: staff, measure: m, tick: tick) }
                 case "sound":
                     if isFirst, let t = child.attributes["tempo"].flatMap(Double.init), t > 0, score.measures[m].tempo == nil {
                         score.measures[m].tempo = Tempo(bpm: t)
@@ -216,7 +217,6 @@ extension MusicXML {
                         events[0].dynamic = q.dynamic
                         events[0].text = q.text
                         events[0].expression = q.expression
-                        events[0].chord = q.chord
                         if let w = q.wedge { openWedges[w.number] = (w.crescendo, events[0].id) }
                     }
                     if rest == nil, let g = graces.removeValue(forKey: staff) { events[0].grace = Grace(Array(g.notes.prefix(8)), slash: g.slash) }
@@ -239,7 +239,7 @@ extension MusicXML {
                 }
             }
             for s in 0..<staves {
-                for v in 0..<2 where score.parts[part].staves[s][m].voices[v].allSatisfy({ $0.isRest && $0.dynamic == nil && $0.text == nil && $0.chord == nil }) {
+                for v in 0..<2 where score.parts[part].staves[s][m].voices[v].allSatisfy({ $0.isRest && $0.dynamic == nil && $0.text == nil }) {
                     score.parts[part].staves[s][m].voices[v] = []
                 }
             }

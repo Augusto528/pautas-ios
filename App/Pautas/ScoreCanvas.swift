@@ -39,6 +39,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     private let playheadView = UIView()
     private let cursorView = UIView()
     private let marquee = UIView()
+    private let more = UIButton(type: .system)
     private var pages: [Int: PageView] = [:]
     private var layout: ScoreLayout
     private var revision = -1
@@ -98,6 +99,22 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         canvas.accessibilityIdentifier = "papel"
         scroll.addSubview(canvas)
 
+        // Fica acima da camada de tinta, para que a caneta também possa tocar nele.
+        var look = UIButton.Configuration.filled()
+        look.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
+        look.cornerStyle = .capsule
+        look.contentInsets = .zero
+        look.baseBackgroundColor = UIColor(named: "Palco")
+        look.baseForegroundColor = .white
+        more.configuration = look
+        more.accessibilityLabel = "Acrescentar compassos"
+        more.accessibilityHint = "Acrescenta 4 no fim. Segure para escolher quantos."
+        more.addAction(UIAction { [weak self] _ in self?.append(4) }, for: .primaryActionTriggered)
+        more.menu = UIMenu(title: "Acrescentar no fim", children: [1, 4, 8, 16].map { n in
+            UIAction(title: n == 1 ? "1 compasso" : "\(n) compassos") { [weak self] _ in self?.append(n) }
+        })
+        scroll.addSubview(more)
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.delegate = self
         scroll.addGestureRecognizer(tap)
@@ -107,6 +124,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         scroll.panGestureRecognizer.require(toFail: drag)
         pencilPan.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
         scroll.addGestureRecognizer(pencilPan)
+        hold.delegate = self
         hold.minimumPressDuration = 0.3
         hold.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber, UITouch.TouchType.indirectPointer.rawValue as NSNumber]
         scroll.addGestureRecognizer(hold)
@@ -150,6 +168,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
             resizeContent()
             for (i, view) in pages where i < layout.pages.count { configure(view, i) }
             updatePages()
+            placeMore()
         }
 
         cursorView.isHidden = true
@@ -209,6 +228,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
             scroll.zoomScale = min(2.2, bounds.width / content.bounds.width)
         }
         center()
+        placeMore()
         if untouched { scroll.contentOffset = CGPoint(x: -scroll.adjustedContentInset.left, y: -scroll.adjustedContentInset.top) }
         pinCanvas()
         updatePages()
@@ -219,6 +239,27 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     private func center() {
         let x = max(0, (scroll.bounds.width - content.frame.width) / 2)
         content.frame.origin = CGPoint(x: x, y: 0)
+    }
+
+    /// Logo depois da última barra, na margem da página.
+    private func placeMore() {
+        guard let (page, system, box) = layout.locate(measure: editor.score.measures.count - 1) else { return more.isHidden = true }
+        let s = layout.pages[page].systems[system]
+        let f = pageFrame(page)
+        let side = min(44, 30 * scroll.zoomScale)
+        more.isHidden = false
+        more.bounds.size = CGSize(width: side, height: side)
+        more.center = scroll.convert(CGPoint(x: f.minX + (box.x1 + layout.pageSize.width) / 2, y: f.minY + (s.top + s.bottom) / 2), from: content)
+    }
+
+    private func append(_ count: Int) {
+        commitInk()
+        untouched = false
+        editor.edit { $0.appendMeasures(count) }
+        // A tela só recebe a partitura nova no próximo ciclo do SwiftUI.
+        DispatchQueue.main.async { [self] in
+            scroll.scrollRectToVisible(more.frame.insetBy(dx: 0, dy: -80), animated: true)
+        }
     }
 
     private func pinCanvas() { canvas.frame = CGRect(origin: scroll.contentOffset, size: scroll.bounds.size) }
@@ -251,6 +292,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     }
     func scrollViewDidZoom(_ s: UIScrollView) {
         center()
+        placeMore()
         pinCanvas()
     }
     func scrollViewDidEndZooming(_ s: UIScrollView, with view: UIView?, atScale: CGFloat) { updatePages() }
@@ -371,6 +413,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if touch.view?.isDescendant(of: more) == true { return false }
         // Na escrita, a caneta e o dedo que desenha pertencem à tinta.
         if tool == .pen, touch.type == .pencil || fingerDraws { return false }
         return true

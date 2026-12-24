@@ -182,6 +182,7 @@ struct InkClassifier: Sendable {
     /// Onde cada símbolo pode aparecer em relação à pauta.
     private func fits(_ symbol: InkSymbol, _ b: CGRect, _ count: Int, digits: Bool) -> Bool {
         let offStaff = b.midY > 4.4 || b.midY < -0.6
+        if symbol.chordOnly { return false }
         if symbol.letter != nil { return offStaff }
         if symbol == .digit1 { return !offStaff && digits }
         if symbol.digit != nil { return offStaff || digits }

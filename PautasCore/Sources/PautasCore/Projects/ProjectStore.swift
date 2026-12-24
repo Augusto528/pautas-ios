@@ -46,12 +46,13 @@ public struct ProjectStore: Sendable {
     }
 
     public func load(_ url: URL) throws -> Score {
-        let score: Score
+        var score: Score
         do {
             score = try JSONDecoder().decode(Score.self, from: Data(contentsOf: url))
         } catch is DecodingError {
             throw ImportError.invalid("O projeto está danificado e não pôde ser aberto.")
         }
+        score.moveOldChords()
         try score.validate()
         return score
     }

@@ -13,7 +13,7 @@ public enum ScoreSymbol: Hashable, Sendable {
     case tuplet(UUID)
     case text(UUID)
     case expression(UUID)
-    case chord(UUID)
+    case chord(part: Int, staff: Int, measure: Int, tick: Int)
     case lyric(UUID, verse: Int)
     case grace(UUID)
     case clef(part: Int, staff: Int, measure: Int, tick: Int)
@@ -45,7 +45,7 @@ extension Score {
             update(Set(ids)) { $0.duration.tuplet = nil }
         case .text(let id): update([id]) { $0.text = nil }
         case .expression(let id): update([id]) { $0.expression = nil }
-        case .chord(let id): update([id]) { $0.chord = nil }
+        case .chord(let part, let staff, let measure, let tick): setChord(nil, part: part, staff: staff, measure: measure, tick: tick)
         case .lyric(let id, let verse): update([id]) { $0.setLyric(nil, verse: verse) }
         case .grace(let id): update([id]) { $0.grace = nil }
         case .clef(let part, let staff, let measure, let tick):
@@ -84,7 +84,7 @@ extension Score {
             return
         }
         let plain = measures[next].time == nil && measures[next].key == nil && measures[next].repeatStart != true
-        let empty = parts.allSatisfy { $0.staves.allSatisfy { $0[next].voices.allSatisfy(\.isEmpty) } }
+        let empty = parts.allSatisfy { $0.staves.allSatisfy { $0[next].voices.allSatisfy(\.isEmpty) && $0[next].chords == nil } }
         guard let left = measures[m].length else {
             if next == measures.count - 1, empty, plain { deleteMeasures(next...next) }
             return
@@ -101,6 +101,7 @@ extension Score {
                 let moved = parts[p].staves[s][next]
                 if let c = moved.clef { setClef(c, part: p, staff: s, measure: m, tick: left) }
                 for c in moved.clefs ?? [] { setClef(c.clef, part: p, staff: s, measure: m, tick: left + c.tick) }
+                for c in moved.chords ?? [] { setChord(c.text, part: p, staff: s, measure: m, tick: left + c.tick) }
                 for v in moved.voices.indices where !moved.voices[v].isEmpty {
                     let gap = max(0, left - parts[p].staves[s][m].ticks(voice: v))
                     parts[p].staves[s][m].voices[v] += Event.rests(gap) + moved.voices[v]

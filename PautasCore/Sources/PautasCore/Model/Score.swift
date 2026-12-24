@@ -64,8 +64,8 @@ public struct Event: Codable, Hashable, Identifiable, Sendable {
     public var text: String?
     /// Texto em itálico abaixo da pauta (expressão).
     public var expression: String?
-    /// Cifra acima da pauta.
-    public var chord: String?
+    /// Só em projetos da 0.11.0: a cifra agora fica no compasso. Ver `moveOldChords`.
+    var chord: String?
     /// Uma sílaba por estrofe. Vazia = nenhuma.
     public var lyrics: [String]?
     public var grace: Grace?
@@ -102,6 +102,12 @@ public struct ClefChange: Codable, Hashable, Sendable {
     public var clef: Clef
 }
 
+/// Cifra acima da pauta, em um instante do compasso.
+public struct ChordMark: Codable, Hashable, Sendable {
+    public var tick: Int
+    public var text: String
+}
+
 public struct StaffMeasure: Codable, Hashable, Sendable {
     /// Até duas vozes por pauta. Voz vazia equivale a pausa de compasso.
     public var voices: [[Event]]
@@ -109,6 +115,8 @@ public struct StaffMeasure: Codable, Hashable, Sendable {
     public var clef: Clef?
     /// Mudanças no meio do compasso, em ordem.
     public var clefs: [ClefChange]?
+    /// Cifras, em ordem.
+    public var chords: [ChordMark]?
 
     public init(voices: [[Event]] = [[], []], clef: Clef? = nil) {
         self.voices = voices
@@ -243,6 +251,8 @@ public struct Score: Codable, Hashable, Sendable {
             && parts.lazy.flatMap(\.staves).joined().allSatisfy { m in
                 m.voices.count == 2 && (m.clefs ?? []).allSatisfy { $0.tick > 0 && $0.tick < ticksPerQuarter * 512 }
                     && zip(m.clefs ?? [], (m.clefs ?? []).dropFirst()).allSatisfy { $0.tick < $1.tick }
+                    && (m.chords ?? []).allSatisfy { $0.tick >= 0 && $0.tick < ticksPerQuarter * 512 }
+                    && zip(m.chords ?? [], (m.chords ?? []).dropFirst()).allSatisfy { $0.tick < $1.tick }
             }
             && events.allSatisfy { e in
                 (0...2).contains(e.duration.dots) && (e.duration.tuplet.map { (2...15).contains($0.actual) && (1...15).contains($0.normal) } ?? true)
@@ -306,6 +316,11 @@ public struct Score: Codable, Hashable, Sendable {
             }
         }
         return nil
+    }
+
+    /// Instante do evento dentro do compasso.
+    public func tick(of l: Location) -> Int {
+        parts[l.part].staves[l.staff][l.measure].voices[l.voice][..<l.index].reduce(0) { $0 + $1.ticks }
     }
 
     public subscript(location: Location) -> Event {
