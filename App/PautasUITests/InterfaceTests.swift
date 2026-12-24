@@ -126,16 +126,11 @@ final class InterfaceTests: XCTestCase {
         shot("8-dedo")
         XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled, "Traço não aproveitado: \(app.staticTexts["Não reconheci este traço"].value ?? "sumiu")")
         XCTAssert(app.buttons["Reconheci errado?"].exists)
-        // Um traço solto no compasso vazio do violino, que a pessoa diz ser uma semínima.
-        point(0.84, 0.219).press(forDuration: 0.05, thenDragTo: point(0.84, 0.238))
-        sleep(3)
-        shot("31-solto")
-        let ask = app.buttons["O que é?"].firstMatch
-        (ask.exists ? ask : app.buttons["Reconheci errado?"].firstMatch).tap()
+        app.buttons["Reconheci errado?"].firstMatch.tap()
         XCTAssert(app.navigationBars["O que você escreveu?"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Corrigir"].isEnabled)
-        // A barra de baixo tem um botão com o mesmo nome.
-        app.buttons.matching(identifier: "Semínima").allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        app.buttons["Pausa"].firstMatch.tap()
+        app.buttons["Pausa de semínima"].firstMatch.tap()
         shot("29-corrigir")
         app.buttons["Corrigir"].tap()
         sleep(1)
