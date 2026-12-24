@@ -52,9 +52,17 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.alerts.buttons["Não, enviar"].waitForExistence(timeout: 5))
         shot("35-conferir")
         app.alerts.buttons["Não, enviar"].tap()
-        sleep(5)
+        // O seletor é do sistema e demora a aparecer. O botão dele segue o idioma do simulador.
+        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Salvar"])).firstMatch
+        let ready = save.waitForExistence(timeout: 60)
+        sleep(2)
         shot("36-pasta")
-        XCTAssertFalse(app.alerts["Não foi possível enviar"].exists)
+        XCTAssert(ready, "O seletor de pasta não apareceu: " + app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
+        save.tap()
+        // Guardar de verdade fecha a tela de envio.
+        let closed = bar.waitForNonExistence(timeout: 30)
+        shot("37-enviadas")
+        XCTAssert(closed, "O envio não terminou: " + app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
     }
 
     func testEditAndPlay() {
