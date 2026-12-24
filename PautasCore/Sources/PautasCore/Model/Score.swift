@@ -64,6 +64,11 @@ public struct Event: Codable, Hashable, Identifiable, Sendable {
     public var text: String?
     /// Texto em itálico abaixo da pauta (expressão).
     public var expression: String?
+    /// Cifra acima da pauta.
+    public var chord: String?
+    /// Uma sílaba por estrofe. Vazia = nenhuma.
+    public var lyrics: [String]?
+    public var grace: Grace?
 
     public init(_ duration: Duration, _ notes: [Note] = [], id: UUID = UUID()) {
         self.id = id
@@ -195,6 +200,8 @@ public struct Score: Codable, Hashable, Sendable {
     public var landscape: Bool?
     /// Espaço entre linhas da pauta, em pontos. Nulo = tamanho automático.
     public var staffSpace: Double?
+    /// Verdadeiro quando as notas estão guardadas em sons reais, e não como o instrumento lê.
+    public var concert: Bool?
 
     public init(
         title: String, composer: String = "", instruments: [Instrument], measureCount: Int = 32,
@@ -239,7 +246,8 @@ public struct Score: Codable, Hashable, Sendable {
             }
             && events.allSatisfy { e in
                 (0...2).contains(e.duration.dots) && (e.duration.tuplet.map { (2...15).contains($0.actual) && (1...15).contains($0.normal) } ?? true)
-                    && e.notes.allSatisfy { (0...80).contains($0.pitch.step) && (-2...2).contains($0.pitch.alter) }
+                    && (e.notes + (e.grace?.notes ?? [])).allSatisfy { (0...80).contains($0.pitch.step) && (-2...2).contains($0.pitch.alter) }
+                    && (e.lyrics?.count ?? 0) <= Event.verses && (e.grace.map { (1...8).contains($0.notes.count) } ?? true)
             }
             && measures.allSatisfy { m in
                 (m.time.map { (1...64).contains($0.beats) && [1, 2, 4, 8, 16, 32].contains($0.unit) } ?? true)
@@ -265,7 +273,7 @@ public struct Score: Codable, Hashable, Sendable {
     public func writtenKey(part: Int, measure: Int) -> KeySignature {
         let instrument = parts[part].instrument
         if instrument.isPercussion { return KeySignature(0) }
-        return key(at: measure).written(forTransposition: instrument.transposeSemitones)
+        return key(at: measure).written(forTransposition: transposition(part: part).semitones)
     }
 
     /// Clave em vigor em um instante. O padrão é o começo do compasso.

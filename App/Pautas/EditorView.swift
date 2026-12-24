@@ -14,14 +14,25 @@ struct EditorView: View {
     @State private var text = ""
 
     enum SheetKind: String, Identifiable {
-        case parts, measure, info, versions, handwriting, clef
+        case parts, measure, info, versions, handwriting, clef, lyrics, grace
         var id: String { rawValue }
     }
     enum TextKind: String, Identifiable {
         case text = "Texto acima da pauta"
         case expression = "Expressão abaixo da pauta"
+        case chord = "Cifra"
         case version = "Nome da versão"
         var id: String { rawValue }
+
+        /// Campo da nota que o texto preenche.
+        var field: WritableKeyPath<Event, String?>? {
+            switch self {
+            case .text: \.text
+            case .expression: \.expression
+            case .chord: \.chord
+            case .version: nil
+            }
+        }
     }
 
     var body: some View {
@@ -32,10 +43,9 @@ struct EditorView: View {
                 .overlay(alignment: .top) { InkHelp(editor: editor).padding(.top, 10) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     NotationBar(editor: editor) { kind in
-                        let e = editor.selectedEvents.first
-                        text = (kind == .text ? e?.text : e?.expression) ?? ""
+                        text = kind.field.flatMap { editor.selectedEvents.first?[keyPath: $0] } ?? ""
                         textField = kind
-                    }
+                    } show: { sheet = $0 }
                 }
                 .navigationTitle(editor.score.title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -47,6 +57,8 @@ struct EditorView: View {
             case .parts: PartsView(editor: editor)
             case .measure: MeasureView(editor: editor)
             case .clef: if let c = editor.tappedClef { ClefView(editor: editor, box: c) }
+            case .lyrics: LyricsView(editor: editor)
+            case .grace: if let e = editor.selectedEvents.first(where: { !$0.isRest }) { GraceView(editor: editor, event: e) }
             case .info: InfoView(editor: editor)
             case .versions: VersionsView(editor: editor)
             case .handwriting: HandwritingView(fingerDraws: $fingerDraws, delay: $delay)
@@ -61,14 +73,12 @@ struct EditorView: View {
         .alert(textField?.rawValue ?? "", isPresented: .init(get: { textField != nil }, set: { if !$0 { textField = nil } }), presenting: textField) { kind in
             TextField("Texto", text: $text)
             Button("OK") {
-                switch kind {
-                case .text: editor.setText(text, expression: false)
-                case .expression: editor.setText(text, expression: true)
-                case .version:
-                    do { try editor.store.saveVersion(editor.score, label: text) } catch { editor.message = error.localizedDescription }
-                }
+                if let field = kind.field { return editor.setText(text, field) }
+                do { try editor.store.saveVersion(editor.score, label: text) } catch { editor.message = error.localizedDescription }
             }
             Button("Cancelar", role: .cancel) {}
+        } message: { kind in
+            if kind == .chord { Text("Por exemplo: C, Am7, F#m7(b5), G/B") }
         }
         .alert("Pautas", isPresented: .init(get: { editor.message != nil }, set: { if !$0 { editor.message = nil } })) {} message: { Text(editor.message ?? "") }
         .overlay { if exporting { ProgressView("Gerando áudio").padding(28).background(.regularMaterial, in: .rect(cornerRadius: 14)) } }
@@ -93,6 +103,9 @@ struct EditorView: View {
                 Picker("Partes visíveis", selection: .init(get: { editor.visibleParts }, set: { editor.visibleParts = $0 })) {
                     Text("Grade completa").tag([Int]?.none)
                     ForEach(editor.score.parts.indices, id: \.self) { i in Text(editor.score.parts[i].name).tag([Int]?.some([i])) }
+                }
+                if editor.score.parts.contains(where: { $0.instrument.transposeSemitones % 12 != 0 }) {
+                    Toggle("Em sons reais", isOn: .init(get: { editor.score.concert == true }, set: { on in editor.edit { $0.setConcert(on) } }))
                 }
             }
             Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }
@@ -162,7 +175,8 @@ struct EditorView: View {
                 urls: try sets.map { parts in
                     let suffix = parts.map { " - " + editor.score.parts[$0[0]].name } ?? ""
                     let url = file(editor.score.title + suffix, "pdf")
-                    try ScoreRenderer.pdf(editor.score, parts: parts).write(to: url)
+                    // Parte avulsa sai sempre como o músico lê.
+                    try ScoreRenderer.pdf(parts?.count == 1 ? editor.score.transposed() : editor.score, parts: parts).write(to: url)
                     return url
                 })
         } catch { editor.message = error.localizedDescription }
@@ -216,6 +230,8 @@ private struct PlayControls: View {
         let player = editor.player
         Button("Voltar ao início", systemImage: "backward.end.fill", action: player.rewind)
         Button(player.isPlaying ? "Pausar" : "Tocar", systemImage: player.isPlaying ? "pause.fill" : "play.fill", action: editor.togglePlay)
+            .buttonStyle(.borderedProminent)
+            .tint(Color("Palco"))
         Menu("Reprodução", systemImage: "metronome") {
             Button("Tocar do cursor", systemImage: "play.square", action: editor.playFromCursor)
             Toggle("Metrônomo", isOn: .init(get: { player.metronome }, set: { player.metronome = $0 }))
@@ -229,14 +245,17 @@ private struct PlayControls: View {
 
 private struct ToolRail: View {
     @Bindable var editor: Editor
+    @Namespace private var space
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             ForEach(Tool.allCases, id: \.self) { tool in
                 Button { editor.tool = tool } label: {
-                    Image(systemName: tool.icon).font(.title2).frame(width: 46, height: 46)
-                        .foregroundStyle(editor.tool == tool ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                        .background(editor.tool == tool ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 10))
+                    Image(systemName: tool.icon).font(.title2).frame(width: 48, height: 48)
+                    .foregroundStyle(editor.tool == tool ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .background { if editor.tool == tool { RoundedRectangle(cornerRadius: 13).fill(Color("Palco")).matchedGeometryEffect(id: "ferramenta", in: space) } }
+                    .contentShape(.rect)
                 }
                 .accessibilityLabel(tool.name)
                 .accessibilityAddTraits(editor.tool == tool ? .isSelected : [])
@@ -244,17 +263,19 @@ private struct ToolRail: View {
             Divider().frame(width: 34)
             Button { editor.voice = 1 - editor.voice } label: {
                 VStack(spacing: 0) {
-                    Text("\(editor.voice + 1)").font(.title3.weight(.semibold))
+                    Text("\(editor.voice + 1)").font(.system(.title2, design: .serif).weight(.semibold)).contentTransition(.numericText())
                     Text("voz").font(.caption2)
                 }
-                .frame(width: 46, height: 46)
+                .frame(width: 48, height: 48)
+                .contentShape(.rect)
             }
             .accessibilityLabel("Voz \(editor.voice + 1)")
         }
         .buttonStyle(.plain)
         .padding(6)
-        .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
+        .floatingBar()
+        .animation(still ? nil : .snappy(duration: 0.25), value: editor.tool)
+        .animation(still ? nil : .snappy(duration: 0.25), value: editor.voice)
     }
 }
 
@@ -277,8 +298,7 @@ private struct InkHelp: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.regularMaterial, in: .capsule)
-            .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
+            .floatingBar()
         }
     }
 }
@@ -297,6 +317,7 @@ struct GlyphLabel: View {
 private struct NotationBar: View {
     let editor: Editor
     let editText: (EditorView.TextKind) -> Void
+    let show: (EditorView.SheetKind) -> Void
 
     private static let values: [(NoteValue, Glyph, String)] = [
         (.whole, .metWhole, "Semibreve"), (.half, .metHalf, "Mínima"), (.quarter, .metQuarter, "Semínima"), (.eighth, .met8th, "Colcheia"),
@@ -313,77 +334,85 @@ private struct NotationBar: View {
         let active = !events.isEmpty
         if active || editor.tool == .insert {
             let duration = events.first?.duration ?? editor.insertDuration
-            ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    ForEach(Self.values, id: \.0) { value, glyph, name in
-                        button(name, on: duration.value == value) { editor.setDuration(value) } label: { GlyphLabel(glyph: glyph) }
+            let row = HStack(spacing: 2) {
+                ForEach(Self.values, id: \.0) { value, glyph, name in
+                    button(name, on: duration.value == value) { editor.setDuration(value) } label: { GlyphLabel(glyph: glyph) }
+                }
+                Menu {
+                    Button("Fusa") { editor.setDuration(.thirtySecond) }
+                    Button("Semifusa") { editor.setDuration(.sixtyFourth) }
+                } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
+                .accessibilityLabel("Figuras menores")
+                button("Ponto de aumento", on: duration.dots > 0) { editor.toggleDot() } label: {
+                    Text(duration.dots == 2 ? "••" : "•").font(.title2).frame(width: 34, height: 42)
+                }
+                if !active {
+                    button("Pausa", on: editor.insertRest) { editor.insertRest.toggle() } label: { GlyphLabel(glyph: .restQuarter) }
+                }
+                if active {
+                    separator
+                    ForEach([(-1, Glyph.flat, "Bemol"), (0, .natural, "Bequadro"), (1, .sharp, "Sustenido")], id: \.0) { alter, glyph, name in
+                        button(name, on: events.first?.notes.first?.pitch.alter == alter) { editor.setAccidental(alter) } label: { GlyphLabel(glyph: glyph) }
                     }
                     Menu {
-                        Button("Fusa") { editor.setDuration(.thirtySecond) }
-                        Button("Semifusa") { editor.setDuration(.sixtyFourth) }
+                        Button("Dobrado bemol") { editor.setAccidental(-2) }
+                        Button("Dobrado sustenido") { editor.setAccidental(2) }
+                        Divider()
+                        Button("Meio tom acima") { editor.transpose(1) }
+                        Button("Meio tom abaixo") { editor.transpose(-1) }
+                        Button("Oitava acima") { editor.transpose(12) }
+                        Button("Oitava abaixo") { editor.transpose(-12) }
+                    } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 36, height: 42) }
+                    .accessibilityLabel("Transpor")
+                    separator
+                    ForEach(Self.marks.prefix(5), id: \.0) { mark, glyph, name in
+                        button(name, on: events.first?.marks?.contains(mark) == true) { editor.toggle(mark) } label: { GlyphLabel(glyph: glyph) }
+                    }
+                    Menu {
+                        ForEach(Self.marks.dropFirst(5), id: \.0) { mark, _, name in Button(name) { editor.toggle(mark) } }
+                        Divider()
+                        Button("Apojatura…") { show(.grace) }.disabled(events.allSatisfy(\.isRest))
                     } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
-                    .accessibilityLabel("Figuras menores")
-                    button("Ponto de aumento", on: duration.dots > 0) { editor.toggleDot() } label: {
-                        Text(duration.dots == 2 ? "••" : "•").font(.title2).frame(width: 34, height: 42)
+                    .accessibilityLabel("Mais articulações e ornamentos")
+                    separator
+                    Menu {
+                        ForEach(Dynamic.allCases, id: \.self) { d in Button(d.rawValue) { editor.setDynamic(d) } }
+                        Button("Sem dinâmica", role: .destructive) { editor.setDynamic(nil) }
+                    } label: { GlyphLabel(glyph: .dynF) }
+                    .accessibilityLabel("Dinâmica")
+                    Menu("Linhas") {
+                        Button("Ligadura de valor", action: editor.toggleTie)
+                        Button("Ligadura de expressão", action: editor.toggleSlur)
+                        Button("Crescendo") { editor.toggleHairpin(true) }
+                        Button("Diminuendo") { editor.toggleHairpin(false) }
                     }
-                    if !active {
-                        button("Pausa", on: editor.insertRest) { editor.insertRest.toggle() } label: { GlyphLabel(glyph: .restQuarter) }
+                    .frame(height: 42)
+                    .padding(.horizontal, 6)
+                    Menu("Quiáltera") { ForEach(2...9, id: \.self) { n in Button("\(n)") { editor.tuplet(n) } } }.frame(height: 42).padding(.horizontal, 6)
+                    Menu("Texto") {
+                        Button("Letra…") { show(.lyrics) }.disabled(events.allSatisfy(\.isRest))
+                        Button("Cifra…") { editText(.chord) }
+                        Button("Texto acima") { editText(.text) }
+                        Button("Expressão abaixo") { editText(.expression) }
                     }
-                    if active {
-                        separator
-                        ForEach([(-1, Glyph.flat, "Bemol"), (0, .natural, "Bequadro"), (1, .sharp, "Sustenido")], id: \.0) { alter, glyph, name in
-                            button(name, on: events.first?.notes.first?.pitch.alter == alter) { editor.setAccidental(alter) } label: { GlyphLabel(glyph: glyph) }
-                        }
-                        Menu {
-                            Button("Dobrado bemol") { editor.setAccidental(-2) }
-                            Button("Dobrado sustenido") { editor.setAccidental(2) }
-                            Divider()
-                            Button("Meio tom acima") { editor.transpose(1) }
-                            Button("Meio tom abaixo") { editor.transpose(-1) }
-                            Button("Oitava acima") { editor.transpose(12) }
-                            Button("Oitava abaixo") { editor.transpose(-12) }
-                        } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 36, height: 42) }
-                        .accessibilityLabel("Transpor")
-                        separator
-                        ForEach(Self.marks.prefix(5), id: \.0) { mark, glyph, name in
-                            button(name, on: events.first?.marks?.contains(mark) == true) { editor.toggle(mark) } label: { GlyphLabel(glyph: glyph) }
-                        }
-                        Menu {
-                            ForEach(Self.marks.dropFirst(5), id: \.0) { mark, _, name in Button(name) { editor.toggle(mark) } }
-                        } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
-                        .accessibilityLabel("Mais articulações e ornamentos")
-                        separator
-                        Menu {
-                            ForEach(Dynamic.allCases, id: \.self) { d in Button(d.rawValue) { editor.setDynamic(d) } }
-                            Button("Sem dinâmica", role: .destructive) { editor.setDynamic(nil) }
-                        } label: { GlyphLabel(glyph: .dynF) }
-                        .accessibilityLabel("Dinâmica")
-                        Menu("Linhas") {
-                            Button("Ligadura de valor", action: editor.toggleTie)
-                            Button("Ligadura de expressão", action: editor.toggleSlur)
-                            Button("Crescendo") { editor.toggleHairpin(true) }
-                            Button("Diminuendo") { editor.toggleHairpin(false) }
-                        }
-                        .frame(height: 42)
-                        .padding(.horizontal, 6)
-                        Menu("Quiáltera") { ForEach(2...9, id: \.self) { n in Button("\(n)") { editor.tuplet(n) } } }.frame(height: 42).padding(.horizontal, 6)
-                        Menu("Texto") {
-                            Button("Texto acima") { editText(.text) }
-                            Button("Expressão abaixo") { editText(.expression) }
-                        }
-                        .frame(height: 42)
-                        .padding(.horizontal, 6)
-                        separator
-                        icon("Copiar", "doc.on.doc", editor.copy)
-                        icon("Recortar", "scissors", editor.cut)
-                        icon("Apagar", "trash", editor.deleteSelection)
-                    }
+                    .frame(height: 42)
+                    .padding(.horizontal, 6)
+                    separator
+                    icon("Copiar", "doc.on.doc", editor.copy)
+                    icon("Recortar", "scissors", editor.cut)
+                    icon("Apagar", "trash", editor.deleteSelection)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
             }
-            .scrollIndicators(.hidden)
-            .background(.bar)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            // Centrada quando cabe; em telas estreitas, rola para o lado.
+            ViewThatFits(in: .horizontal) {
+                row
+                ScrollView(.horizontal) { row }.scrollIndicators(.hidden).clipShape(.rect(cornerRadius: 18))
+            }
+            .floatingBar()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
         }
     }
 
@@ -396,7 +425,8 @@ private struct NotationBar: View {
     private func button(_ name: String, on: Bool, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
         Button(action: action, label: label)
             .buttonStyle(.plain)
-            .background(on ? AnyShapeStyle(.tint.opacity(0.2)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 8))
+            .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .background(on ? AnyShapeStyle(Color("Palco")) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 10))
             .accessibilityLabel(name)
             .accessibilityAddTraits(on ? .isSelected : [])
     }

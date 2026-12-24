@@ -10,7 +10,8 @@ public enum MusicXML {
     static let ornaments: [Mark: String] = [.trill: "trill-mark", .mordent: "mordent", .turn: "turn"]
     static let technical: [Mark: String] = [.upBow: "up-bow", .downBow: "down-bow"]
 
-    public static func export(_ score: Score) -> Data {
+    public static func export(_ original: Score) -> Data {
+        let score = original.transposed()
         // Menor divisão que representa todas as durações, para arquivos legíveis em outros programas.
         var g = ticksPerQuarter
         for m in score.measures.indices { g = gcd(g, score.capacity(at: m)) }
@@ -68,6 +69,8 @@ public enum MusicXML {
         var wedgeEnds: [UUID: [Int]] = [:]
         var busySlurs = Set<Int>()
         var busyWedges = Set<Int>()
+        /// Estrofes, por voz, no meio de uma palavra.
+        var openWords = Set<[Int]>()
         let known = Set(part.staves.joined().flatMap(\.voices).joined().map(\.id))
         func free(_ busy: inout Set<Int>) -> Int {
             let n = (1...16).first { !busy.contains($0) } ?? 16
@@ -183,6 +186,7 @@ public enum MusicXML {
                         if let t = e.expression {
                             direction(&x, "below", staff: staffNumber) { $0.leaf("words", t, ["font-style": "italic"]) }
                         }
+                        if let c = e.chord { harmony(&x, c, staff: staffNumber) }
                         if let d = e.dynamic {
                             direction(&x, "below", staff: staffNumber) {
                                 $0.open("dynamics")
@@ -213,20 +217,23 @@ public enum MusicXML {
                         let stopsTuplet =
                             tuplet != nil && (i == voice.count - 1 || voice[i + 1].duration.tuplet?.id != tuplet?.id)
 
+                        for (g, n) in (e.isRest ? [] : e.grace?.notes ?? []).enumerated() {
+                            x.open("note")
+                            x.empty("grace", ["slash": e.grace!.slash ? "yes" : "no"])
+                            writePitch(&x, n.pitch, instrument)
+                            x.leaf("voice", "\(voiceNumber)")
+                            x.leaf("type", e.grace!.notes.count == 1 ? "eighth" : "16th")
+                            if let a = shown.graces[e.id]?[g], let name = accidentalNames[a] { x.leaf("accidental", name) }
+                            x.leaf("staff", "\(staffNumber)")
+                            x.close("note")
+                        }
                         for k in 0..<max(1, e.notes.count) {
                             x.open("note")
                             if k > 0 { x.raw("<chord/>") }
                             if e.isRest {
                                 x.raw("<rest/>")
                             } else {
-                                let pitch = e.notes[k].pitch
-                                let tag = instrument.isPercussion ? "unpitched" : "pitch"
-                                let prefix = instrument.isPercussion ? "display-" : ""
-                                x.open(tag)
-                                x.leaf(prefix + "step", String(pitch.letter))
-                                if !instrument.isPercussion, pitch.alter != 0 { x.leaf("alter", "\(pitch.alter)") }
-                                x.leaf(prefix + "octave", "\(pitch.octave)")
-                                x.close(tag)
+                                writePitch(&x, e.notes[k].pitch, instrument)
                             }
                             x.leaf("duration", "\(e.ticks / unit)")
                             let tieStop = !e.isRest && tiedIn.contains(e.notes[k].pitch)
@@ -236,7 +243,7 @@ public enum MusicXML {
                             x.leaf("voice", "\(voiceNumber)")
                             x.leaf("type", typeNames[e.duration.value.rawValue])
                             for _ in 0..<e.duration.dots { x.raw("<dot/>") }
-                            if !e.isRest, let a = shown[e.id]?[k], let name = accidentalNames[a] {
+                            if !e.isRest, let a = shown.notes[e.id]?[k], let name = accidentalNames[a] {
                                 x.leaf("accidental", name, e.notes[k].courtesy == true ? ["cautionary": "yes"] : [:])
                             }
                             if let tuplet {
@@ -271,6 +278,7 @@ public enum MusicXML {
                                 x.append(notations)
                                 x.close("notations")
                             }
+                            if k == 0 { for verse in 0..<Event.verses { writeLyric(&x, e, verse, &openWords, voiceNumber) } }
                             x.close("note")
                         }
                         tiedIn = e.notes.filter { $0.tied == true }.map(\.pitch)
@@ -305,6 +313,53 @@ public enum MusicXML {
             }
             x.close("measure")
         }
+    }
+
+    private static func writePitch(_ x: inout Writer, _ pitch: Pitch, _ instrument: Instrument) {
+        let tag = instrument.isPercussion ? "unpitched" : "pitch"
+        let prefix = instrument.isPercussion ? "display-" : ""
+        x.open(tag)
+        x.leaf(prefix + "step", String(pitch.letter))
+        if !instrument.isPercussion, pitch.alter != 0 { x.leaf("alter", "\(pitch.alter)") }
+        x.leaf(prefix + "octave", "\(pitch.octave)")
+        x.close(tag)
+    }
+
+    private static func writeLyric(_ x: inout Writer, _ e: Event, _ verse: Int, _ open: inout Set<[Int]>, _ voice: Int) {
+        guard let text = e.lyric(verse) else { return }
+        x.open("lyric", ["number": "\(verse + 1)"])
+        if text == "_" {
+            x.raw("<extend/>")
+        } else {
+            let continues = text.hasSuffix("-")
+            let started = open.contains([voice, verse])
+            x.leaf("syllabic", started ? (continues ? "middle" : "end") : (continues ? "begin" : "single"))
+            x.leaf("text", continues ? String(text.dropLast()) : text)
+            if continues { open.insert([voice, verse]) } else { open.remove([voice, verse]) }
+        }
+        x.close("lyric")
+    }
+
+    private static func harmony(_ x: inout Writer, _ text: String, staff: Int) {
+        func note(_ tag: String, _ p: Pitch) {
+            x.open(tag)
+            x.leaf("\(tag)-step", String(p.letter))
+            if p.alter != 0 { x.leaf("\(tag)-alter", "\(p.alter)") }
+            x.close(tag)
+        }
+        x.open("harmony")
+        if let c = ChordName.parse(text) {
+            note("root", c.root)
+            let kind = ChordName.kinds.first { $0.1.contains(c.kind) }?.0 ?? "other"
+            x.leaf("kind", kind, c.kind.isEmpty ? [:] : ["text": c.kind])
+            if let b = c.bass { note("bass", b) }
+        } else {
+            // Sem fundamental, como "N.C.".
+            note("root", Pitch("C", 4))
+            x.leaf("kind", "none", ["text": text])
+        }
+        x.leaf("staff", "\(staff)")
+        x.close("harmony")
     }
 
     private static func writeClef(_ x: inout Writer, _ c: Clef, staff: Int) {

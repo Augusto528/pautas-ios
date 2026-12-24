@@ -309,7 +309,7 @@ private struct StaffJob {
         // 6. Armadura e acidentes.
         if let key = keySignature(of(.sharp, .flat)) {
             let m = target(key.x, late: 0.7)
-            let transposition = result.score.parts[part].instrument.transposeSemitones
+            let transposition = result.score.transposition(part: part).semitones
             result.score.setKey(KeySignature(key.fifths).written(forTransposition: -transposition), at: m)
             key.units.forEach(use)
         }

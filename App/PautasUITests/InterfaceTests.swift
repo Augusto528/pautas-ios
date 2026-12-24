@@ -42,6 +42,25 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Staccato"].waitForExistence(timeout: 5), "A área arrastada devia selecionar notas")
         app.buttons["Staccato"].firstMatch.tap()
         XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled)
+        app.buttons["Texto"].firstMatch.tap()
+        app.buttons["Letra…"].firstMatch.tap()
+        XCTAssert(app.navigationBars["Letra"].waitForExistence(timeout: 5))
+        app.textViews["Letra"].tap()
+        app.textViews["Letra"].typeText("can-ta mi-nha ter-ra")
+        shot("18-letra")
+        app.buttons["Aplicar"].tap()
+        sleep(1)
+        shot("19-letra-escrita")
+        // Avisa que sobraram sílabas ou volta direto à partitura.
+        if app.alerts.firstMatch.exists { app.alerts.buttons.firstMatch.tap() }
+        app.buttons["Desfazer"].firstMatch.tap()
+        app.buttons["Mais articulações e ornamentos"].firstMatch.tap()
+        app.buttons["Apojatura…"].firstMatch.tap()
+        XCTAssert(app.navigationBars["Apojatura"].waitForExistence(timeout: 5))
+        shot("20-apojatura")
+        app.buttons["Aplicar"].tap()
+        sleep(1)
+        shot("21-apojatura-escrita")
         app.buttons["Tocar"].firstMatch.tap()
         XCTAssert(app.buttons["Pausar"].waitForExistence(timeout: 20))
         sleep(2)
@@ -104,5 +123,10 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 20))
         sleep(1)
         shot("11-nova-aberta")
+        XCUIDevice.shared.appearance = .dark
+        app.buttons["Biblioteca"].firstMatch.tap()
+        sleep(2)
+        shot("22-biblioteca-escura")
+        XCUIDevice.shared.appearance = .light
     }
 }

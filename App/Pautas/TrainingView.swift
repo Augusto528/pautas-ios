@@ -4,10 +4,14 @@ import SwiftUI
 
 /// Entrada da área de treino, separada das partituras.
 struct TrainingButton: View {
+    /// Cor do botão, sem passar para a tela que ele abre.
+    var tint: Color?
     @State private var showing = false
 
     var body: some View {
         Button("Treinar com minha letra", systemImage: "pencil.and.scribble") { showing = true }
+            .tint(tint)
+            .labelStyle(.titleAndIcon)
             .fullScreenCover(isPresented: $showing) { TrainingView() }
     }
 }
@@ -34,6 +38,7 @@ struct TrainingView: View {
                 taught
                 sharing
             }
+            .onDesk()
             .navigationTitle("Treinar com minha letra")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
             .fullScreenCover(item: $practice, onDismiss: { Task { await hand.refit() } }) { PracticeView(only: $0.only) }

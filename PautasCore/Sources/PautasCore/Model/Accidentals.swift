@@ -2,12 +2,13 @@ import Foundation
 
 extension Score {
     /// Acidentes que precisam aparecer no compasso, por evento e por nota (nulo = não mostrar).
-    public func shownAccidentals(part: Int, staff: Int, measure: Int) -> [UUID: [Int?]] {
-        if parts[part].instrument.isPercussion { return [:] }
+    public func shownAccidentals(part: Int, staff: Int, measure: Int) -> (notes: [UUID: [Int?]], graces: [UUID: [Int?]]) {
+        if parts[part].instrument.isPercussion { return ([:], [:]) }
         let key = writtenKey(part: part, measure: measure)
         let voices = parts[part].staves[staff][measure].voices
         var state: [Int: Int] = [:]
         var out: [UUID: [Int?]] = [:]
+        var graces: [UUID: [Int?]] = [:]
 
         var ordered: [(onset: Int, voice: Int, index: Int)] = []
         for v in voices.indices {
@@ -26,6 +27,13 @@ extension Score {
                 let last = parts[part].staves[staff][measure - 1].voices[o.voice].last
                 tiedIn = last?.notes.filter { $0.tied == true }.map(\.pitch) ?? []
             }
+            if let g = e.grace {
+                graces[e.id] = g.notes.map { n in
+                    let current = state[n.pitch.step] ?? key.alter(letterIndex: n.pitch.letterIndex)
+                    state[n.pitch.step] = n.pitch.alter
+                    return current != n.pitch.alter ? n.pitch.alter : nil
+                }
+            }
             out[e.id] = e.notes.map { n in
                 let current = state[n.pitch.step] ?? key.alter(letterIndex: n.pitch.letterIndex)
                 // Vinda de ligadura sobre a barra, a alteração vale sem ser repetida.
@@ -34,7 +42,7 @@ extension Score {
                 return current != n.pitch.alter || n.courtesy == true ? n.pitch.alter : nil
             }
         }
-        return out
+        return (out, graces)
     }
 
     /// Alteração vigente em uma altura da pauta, antes de um instante: é o que uma nota escrita sem acidente assume.

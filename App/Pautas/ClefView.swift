@@ -98,6 +98,7 @@ struct ClefView: View {
                     }
                 }
             }
+            .onDesk()
             .navigationTitle(existing == nil ? "Nova clave" : "Alterar clave")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
@@ -121,23 +122,7 @@ private struct ClefModel: View {
 
     var body: some View {
         let note = Event(Duration(.whole), clef.sign == .percussion ? [] : [Note(clef.reference)])
-        let layout = ScoreLayout(Self.score(clef, note))
-        let space = layout.space
-        let system = layout.pages[0].systems[0]
-        let scale = 13 / space
-        let top = system.staves[0].top - 4 * space
-        let left = system.measures[0].x0
-        Canvas { context, _ in
-            context.withCGContext { cg in
-                cg.scaleBy(x: scale, y: scale)
-                cg.translateBy(x: -left, y: -top)
-                ScoreRenderer.draw(layout.pages[0], space: space, in: cg)
-            }
-        }
-        .frame(width: 16 * 13, height: 12 * 13)
-        .clipped()
-        .background(.white)
-        .accessibilityLabel(clef.name)
+        Excerpt(score: Self.score(clef, note), label: clef.name)
     }
 
     private static func score(_ clef: Clef, _ note: Event) -> Score {

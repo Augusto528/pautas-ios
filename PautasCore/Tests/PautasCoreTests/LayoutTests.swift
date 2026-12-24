@@ -97,6 +97,33 @@ import Testing
         #expect(t < .seconds(20))
     }
 
+    /// Canção com piano: duas estrofes, cifras, apojaturas e dinâmica na mesma linha.
+    @Test func song() {
+        var s = Score(title: "Cantiga", composer: "Teste", instruments: [.with(id: "soprano"), .with(id: "piano")], measureCount: 4)
+        let line: [[(Character, Int, NoteValue)]] = [
+            [("G", 4, .quarter), ("A", 4, .eighth), ("B", 4, .eighth), ("C", 5, .half)], [("D", 5, .quarter), ("C", 5, .quarter), ("B", 4, .half)],
+            [("A", 4, .eighth), ("G", 4, .eighth), ("F", 4, .quarter), ("E", 4, .half)], [("G", 4, .whole)],
+        ]
+        for (m, notes) in line.enumerated() {
+            s.parts[0].staves[0][m].voices[0] = notes.map { Event(Duration($0.2), pitches: [Pitch($0.0, $0.1)]) }
+            s.parts[1].staves[0][m].voices[0] = [Event(Duration(.whole), pitches: [Pitch("E", 4), Pitch("G", 4), Pitch("C", 5)])]
+            for (i, c) in [["C7M", nil, nil, "F#m7(b5)"], ["G7/B", nil, "Em"], ["Am7", nil, "Dm"], ["C"]][m].enumerated() { s.parts[0].staves[0][m].voices[0][i].chord = c }
+        }
+        let first = s.parts[0].staves[0][0].voices[0][0].id
+        s.setLyrics("Se_es-ta ru-a fos-se mi-nha eu man-da-va _ la-dri-lhar", on: [first], verse: 0)
+        s.setLyrics("Com pe-dri-nhas de bri-lhan-te pa-ra_o meu a-mor", on: [first], verse: 1)
+        s.parts[0].staves[0][0].voices[0][3].grace = Grace([Note(Pitch("B", 4, alter: -1))])
+        s.parts[0].staves[0][1].voices[0][2].grace = Grace([Note(Pitch("C", 5)), Note(Pitch("D", 5)), Note(Pitch("C", 5, alter: 1))], slash: false)
+        s.parts[0].staves[0][1].voices[0][0].dynamic = .mf
+        let l = ScoreLayout(s)
+        dump(l, "cancao")
+        // A letra fica entre a voz e o piano.
+        let system = l.pages[0].systems[0]
+        for i in l.pages[0].items {
+            if case .lyric? = i.symbol, i.op.bounds(l.space).maxY < l.pages[0].systems[1].top { #expect(i.op.bounds(l.space).minY > system.staves[0].top + 4 * l.space && i.op.bounds(l.space).maxY < system.staves[1].top) }
+        }
+    }
+
     /// Para inspeção visual: DUMP_SVG=/pasta swift test
     private func dump(_ l: ScoreLayout, _ name: String) {
         guard let dir = ProcessInfo.processInfo.environment["DUMP_SVG"] else { return }

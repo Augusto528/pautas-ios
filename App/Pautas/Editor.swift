@@ -391,10 +391,9 @@ final class Editor {
         if !made { message = "Selecione notas vizinhas que somem \(n) figuras iguais, no mesmo compasso." }
     }
 
-    func setText(_ text: String, expression: Bool) {
+    func setText(_ text: String, _ field: WritableKeyPath<Event, String?>) {
         guard let first = ordered.first else { return }
-        let value = text.isEmpty ? nil : text
-        edit { $0.update([first]) { if expression { $0.expression = value } else { $0.text = value } } }
+        edit { $0.update([first]) { $0[keyPath: field] = text.isEmpty ? nil : text } }
     }
 
     func move(steps: Int) {

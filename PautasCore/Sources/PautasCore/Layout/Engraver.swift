@@ -40,7 +40,7 @@ struct Engraver {
         /// Por pauta e instante: quanto a clave do meio do compasso fica à esquerda da coluna.
         var clefLeft: [[Int: CGFloat]] = []
         var keys: [KeySignature] = []
-        var accidentals: [[UUID: [Int?]]] = []
+        var accidentals: [(notes: [UUID: [Int?]], graces: [UUID: [Int?]])] = []
         var trailing: CGFloat = 0
     }
 
@@ -84,9 +84,10 @@ struct Engraver {
                     var t = 0
                     for e in staff.voices[v] {
                         order[e.id] = (m, t)
-                        let x = extent(e, clef: clefs[k], accidentals: shown[e.id] ?? [], second: v == 1 && twoVoices(lane, m))
+                        let x = extent(e, clef: clefs[k], accidentals: shown.notes[e.id] ?? [], graces: shown.graces[e.id] ?? [], second: v == 1 && twoVoices(lane, m))
                         let old = extents[t] ?? (0, 0)
-                        extents[t] = (max(old.left, x.left), max(old.right, x.right))
+                        let text = textExtent(e)
+                        extents[t] = (max(old.left, x.left, text.left), max(old.right, x.right, text.right))
                         lefts[t] = max(lefts[t] ?? 0, x.left)
                         t += e.ticks
                     }
@@ -161,12 +162,42 @@ struct Engraver {
                 rect: CGRect(x: x, y: top, width: CGFloat(g.metrics.width) * sp * scale, height: bottom - top)))
     }
 
-    private func extent(_ e: Event, clef: Clef, accidentals: [Int?], second: Bool) -> (left: CGFloat, right: CGFloat) {
+    private static let lyricSize: CGFloat = 2.3
+    private static let chordSize: CGFloat = 2.6
+    private func textWidth(_ s: String, _ size: CGFloat) -> CGFloat { CGFloat(s.count) * size * 0.52 * sp }
+
+    /// Espaço que letra e cifra pedem, para as sílabas não se encostarem.
+    private func textExtent(_ e: Event) -> (left: CGFloat, right: CGFloat) {
+        let widest = (e.lyrics ?? []).map { textWidth($0, Self.lyricSize) }.max() ?? 0
+        let chord = e.chord.map { textWidth($0, Self.chordSize) } ?? 0
+        let half = headWidth / 2 * sp
+        return (max(0, widest / 2 - half), max(widest == 0 ? 0 : widest / 2 + half, chord))
+    }
+
+    private static let graceScale: CGFloat = 0.62
+
+    /// x de cada apojatura a partir do começo do grupo, e a largura do grupo.
+    private func graceOffsets(_ accidentals: [Int?]) -> (x: [CGFloat], width: CGFloat) {
+        var x: CGFloat = 0
+        var out: [CGFloat] = []
+        for a in accidentals {
+            if let a { x += (abs(a) == 2 ? 1.1 : 0.8) * sp }
+            out.append(x)
+            x += 1.35 * sp
+        }
+        return (out, accidentals.isEmpty ? 0 : x + 0.25 * sp)
+    }
+
+    private func accidentalWidth(_ e: Event, _ accidentals: [Int?]) -> CGFloat {
+        let columns = accidentalColumns(e, accidentals)
+        return columns.isEmpty ? 0 : (columns.map { $0.x + 1.2 }.max()! - 0.9) * sp + 0.3 * sp
+    }
+
+    private func extent(_ e: Event, clef: Clef, accidentals: [Int?], graces: [Int?], second: Bool) -> (left: CGFloat, right: CGFloat) {
         if e.isRest {
             return (0, CGFloat(restGlyph(e.duration.value).metrics.width) * sp + CGFloat(e.duration.dots) * 0.6 * sp)
         }
-        let columns = accidentalColumns(e, accidentals)
-        let left = columns.isEmpty ? 0 : (columns.map { $0.x + 1.2 }.max()! - 0.9) * sp + 0.3 * sp
+        let left = accidentalWidth(e, accidentals) + graceOffsets(graces).width
         var right = headWidth(e) * sp
         if hasSeconds(e) { right += headWidth(e) * sp }
         if second { right += 0.4 * sp }
@@ -525,6 +556,7 @@ struct Engraver {
         var tick: Int
         var x: CGFloat  // borda esquerda da cabeça
         var positions: [Int]
+        var graces: [Int]
         var up: Bool
         var tip: CGFloat?
         var beamed = false
@@ -577,7 +609,7 @@ struct Engraver {
                 for g in beams { layoutBeam(&placed, g) }
                 for g in beams { drawBeam(&pen, placed, g) }
                 for p in placed.indices {
-                    drawEvent(&pen, &placed[p], spec.accidentals[k][placed[p].event.id] ?? [], instrument, two: two)
+                    drawEvent(&pen, &placed[p], spec.accidentals[k].notes[placed[p].event.id] ?? [], spec.accidentals[k].graces[placed[p].event.id] ?? [], instrument, two: two)
                 }
                 drawTuplets(&pen, &placed, beams)
                 for p in placed.indices { drawMarks(&pen, &placed[p], two: two) }
@@ -590,6 +622,7 @@ struct Engraver {
             drawSlurs(&pen, placedByVoice[v], lane, voice: v, range: range, boxes: boxes, endX: endX)
         }
         drawDynamics(&pen, placedByVoice.flatMap { $0 }, lane, range: range, boxes: boxes, endX: endX)
+        drawLyricsAndChords(&pen, placedByVoice, endX: endX)
         for p in placedByVoice.joined() { pen.events.append(eventBox(p)) }
         return pen
     }
@@ -654,7 +687,7 @@ struct Engraver {
             defer { t += e.ticks }
             return Placed(
                 event: e, location: Location(part: lane.part, staff: lane.staff, measure: m, voice: v, index: i), tick: t, x: x,
-                positions: positions, up: two ? v == 0 : extremes < 8, tip: nil)
+                positions: positions, graces: e.grace?.notes.map { $0.pitch.step - clef.bottomLineStep } ?? [], up: two ? v == 0 : extremes < 8, tip: nil)
         }
     }
 
@@ -756,7 +789,7 @@ struct Engraver {
 
     // MARK: Notas
 
-    private func drawEvent(_ pen: inout StaffPen, _ p: inout Placed, _ accidentals: [Int?], _ instrument: Instrument, two: Bool) {
+    private func drawEvent(_ pen: inout StaffPen, _ p: inout Placed, _ accidentals: [Int?], _ graces: [Int?], _ instrument: Instrument, two: Bool) {
         let e = p.event
         let id = e.id
         func add(_ op: DrawOp, step: Int? = nil, _ symbol: ScoreSymbol? = nil) { pen.items.append(DrawItem(op: op, event: id, step: step, symbol: symbol)) }
@@ -824,15 +857,53 @@ struct Engraver {
             p.top = min(p.top, tip)
             p.bottom = max(p.bottom, tip)
         }
+        drawGraces(&pen, &p, right: p.x - accidentalWidth(e, accidentals) - (displaced.contains(-1) ? wide * sp : 0), graces)
         pen.cover(p.top)
         pen.cover(p.bottom)
     }
 
-    private func ledger(_ pen: inout StaffPen, _ x: CGFloat, _ position: Int, _ id: UUID, _ width: CGFloat) {
+    /// Notas pequenas à esquerda da principal, com haste para cima.
+    private func drawGraces(_ pen: inout StaffPen, _ p: inout Placed, right: CGFloat, _ accidentals: [Int?]) {
+        guard let grace = p.event.grace, !p.graces.isEmpty, accidentals.count == p.graces.count else { return }
+        let id = p.event.id
+        let k = Self.graceScale
+        func add(_ op: DrawOp) { pen.items.append(DrawItem(op: op, event: id, symbol: .grace(id))) }
+        let (offsets, width) = graceOffsets(accidentals)
+        let tip = min(y(p.graces.max()!) - 2.3 * sp, 1.5 * sp)
+        var stems: [CGFloat] = []
+        for (i, position) in p.graces.enumerated() {
+            let x = right - width + offsets[i]
+            for l in stride(from: -2, through: position, by: -2) { ledger(&pen, x, l, id, headWidth * k, .grace(id)) }
+            for l in stride(from: 10, through: position, by: 2) { ledger(&pen, x, l, id, headWidth * k, .grace(id)) }
+            add(.glyph(.noteheadBlack, CGPoint(x: x, y: y(position)), scale: k))
+            if let a = accidentals[i] {
+                let g: Glyph = [-2: .doubleFlat, -1: .flat, 0: .natural, 1: .sharp, 2: .doubleSharp][a]!
+                add(.glyph(g, CGPoint(x: x - (CGFloat(g.metrics.width) * k + 0.12) * sp, y: y(position)), scale: k))
+            }
+            let stem = x + (headWidth * k - 0.05) * sp
+            stems.append(stem)
+            add(.line(CGPoint(x: stem, y: y(position) - 0.1 * sp), CGPoint(x: stem, y: tip), width: 0.1 * sp))
+            p.bottom = max(p.bottom, y(position) + 0.4 * sp)
+        }
+        if stems.count == 1 {
+            add(.glyph(.flag8Up, CGPoint(x: stems[0] - 0.05 * sp, y: tip), scale: k))
+        } else {
+            for level in 0..<2 {
+                let top = tip + CGFloat(level) * 0.5 * sp
+                let a = stems[0] - 0.05 * sp
+                let b = stems.last! + 0.05 * sp
+                add(.polygon([CGPoint(x: a, y: top), CGPoint(x: b, y: top), CGPoint(x: b, y: top + 0.3 * sp), CGPoint(x: a, y: top + 0.3 * sp)]))
+            }
+        }
+        if grace.slash { add(.line(CGPoint(x: stems[0] - 0.55 * sp, y: tip + 1.35 * sp), CGPoint(x: stems[0] + 0.75 * sp, y: tip + 0.3 * sp), width: 0.12 * sp)) }
+        p.top = min(p.top, tip)
+    }
+
+    private func ledger(_ pen: inout StaffPen, _ x: CGFloat, _ position: Int, _ id: UUID, _ width: CGFloat, _ symbol: ScoreSymbol? = nil) {
         pen.items.append(
             DrawItem(
                 op: .line(CGPoint(x: x - 0.35 * sp, y: y(position)), CGPoint(x: x + (width + 0.35) * sp, y: y(position)), width: 0.16 * sp),
-                event: id))
+                event: id, symbol: symbol))
     }
 
     /// Em segundas, uma das cabeças passa para o outro lado da haste.
@@ -1109,6 +1180,61 @@ struct Engraver {
             let end = byID[h.to].map { $0.x - 0.5 * sp } ?? endX
             let start = min(boxes[0].contentX, end - 2 * sp)
             hairpin(start, end, h.crescendo ? 0.3 : 0.4, h.crescendo ? 0.65 : 0, max(6.35 * sp, bottom(start, end) + 1.5 * sp), e.id)
+        }
+    }
+
+    /// Cifras em uma linha acima de tudo, e as estrofes em linhas abaixo de tudo.
+    private func drawLyricsAndChords(_ pen: inout StaffPen, _ voices: [[Placed]], endX: CGFloat) {
+        let chords = voices.joined().filter { $0.event.chord != nil }
+        if !chords.isEmpty {
+            let line = min(pen.minY, -0.6 * sp) - 0.9 * sp
+            for p in chords {
+                pen.items.append(
+                    DrawItem(op: .text(p.event.chord!, CGPoint(x: p.x, y: line), .roman, size: Self.chordSize * sp, .left), event: p.event.id, symbol: .chord(p.event.id)))
+            }
+            pen.cover(line - 2.2 * sp)
+        }
+        let verses = voices.joined().map { $0.event.lyrics?.count ?? 0 }.max() ?? 0
+        guard verses > 0 else { return }
+        let first = max(pen.maxY, 4.6 * sp) + 2.4 * sp
+        for verse in 0..<verses {
+            let line = first + CGFloat(verse) * 2.7 * sp
+            for placed in voices {
+                /// Fim da última sílaba, e se ela continua na próxima.
+                var end: (x: CGFloat, hyphen: Bool, id: UUID)?
+                func hyphen(until x: CGFloat) {
+                    guard let e = end, e.hyphen else { return }
+                    let middle = (e.x + x) / 2
+                    let half = min(0.45 * sp, max(0.15 * sp, (x - e.x) / 2 - 0.1 * sp))
+                    pen.items.append(
+                        DrawItem(op: .line(CGPoint(x: middle - half, y: line - 0.7 * sp), CGPoint(x: middle + half, y: line - 0.7 * sp), width: 0.16 * sp), event: e.id))
+                }
+                for p in placed {
+                    guard let text = p.event.lyric(verse) else { continue }
+                    if text == "_" {
+                        guard let e = end, !e.hyphen else { continue }
+                        let to = p.x + headWidth * sp
+                        pen.items.append(
+                            DrawItem(op: .line(CGPoint(x: e.x + 0.2 * sp, y: line), CGPoint(x: to, y: line), width: 0.13 * sp), event: p.event.id, symbol: .lyric(p.event.id, verse: verse)))
+                        end?.x = to - 0.2 * sp
+                        continue
+                    }
+                    let continues = text.hasSuffix("-")
+                    // Elisão: duas vogais na mesma nota.
+                    let shown = (continues ? String(text.dropLast()) : text).replacingOccurrences(of: "_", with: "‿")
+                    let centre = p.x + headWidth / 2 * sp
+                    let half = textWidth(shown, Self.lyricSize) / 2
+                    hyphen(until: centre - half)
+                    pen.items.append(
+                        DrawItem(
+                            op: .text(shown, CGPoint(x: centre, y: line), .roman, size: Self.lyricSize * sp, .center), event: p.event.id,
+                            symbol: .lyric(p.event.id, verse: verse)))
+                    end = (centre + half, continues, p.event.id)
+                }
+                // A palavra continua no próximo sistema.
+                if let e = end, e.hyphen { hyphen(until: min(endX, e.x + 2 * sp)) }
+            }
+            pen.cover(line + 0.7 * sp)
         }
     }
 

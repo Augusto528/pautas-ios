@@ -71,6 +71,13 @@ extension Score {
                 guard (0...127).contains(p.midi) else { return }
                 e.notes[i].pitch = p
             }
+            if onlyStep == nil {
+                for i in (e.grace?.notes ?? []).indices {
+                    var p = Pitch(step: max(0, min(80, e.grace!.notes[i].pitch.step + steps)))
+                    p.alter = key.alter(letterIndex: p.letterIndex)
+                    e.grace!.notes[i].pitch = p
+                }
+            }
             e.notes = Event(e.duration, e.notes).notes
             var seen = Set<Int>()
             e.notes = e.notes.filter { seen.insert($0.pitch.step).inserted }
@@ -83,14 +90,17 @@ extension Score {
         for id in ids {
             guard let l = location(of: id) else { continue }
             let key = writtenKey(part: l.part, measure: l.measure)
-            for i in self[l].notes.indices {
-                let old = self[l].notes[i].pitch
-                guard (0...127).contains(old.midi + semitones) else { return }
-                self[l].notes[i].pitch =
-                    semitones % 12 == 0
+            func moved(_ old: Pitch) -> Pitch {
+                semitones % 12 == 0
                     ? Pitch(step: old.step + semitones / 12 * 7, alter: old.alter)
                     : Pitch.spelled(midi: old.midi + semitones, key: key)
             }
+            for i in self[l].notes.indices {
+                guard (0...127).contains(self[l].notes[i].pitch.midi + semitones) else { return }
+                self[l].notes[i].pitch = moved(self[l].notes[i].pitch)
+            }
+            for i in (self[l].grace?.notes ?? []).indices { self[l].grace!.notes[i].pitch = moved(self[l].grace!.notes[i].pitch) }
+            self[l].chord = self[l].chord.map { ChordName.map($0, moved) }
         }
         dropBrokenTies()
     }
@@ -471,8 +481,8 @@ extension Score {
     /// Troca o instrumento mantendo o som: reescreve as alturas se a transposição mudar.
     public mutating func setInstrument(_ instrument: Instrument, part p: Int) {
         let old = parts[p].instrument
-        let steps = old.transposeSteps - instrument.transposeSteps
-        let semitones = old.transposeSemitones - instrument.transposeSemitones
+        let from = Score.transposition(old, concert: concert == true)
+        let to = Score.transposition(instrument, concert: concert == true)
         var part = Part(instrument: instrument, measureCount: measures.count, id: parts[p].id)
         part.volume = parts[p].volume
         part.pan = parts[p].pan
@@ -487,9 +497,7 @@ extension Score {
                     voice.map { e in
                         var e = e
                         if !old.isPercussion && !instrument.isPercussion {
-                            for i in e.notes.indices {
-                                e.notes[i].pitch = e.notes[i].pitch.transposed(steps: steps, semitones: semitones)
-                            }
+                            e.transpose(steps: from.steps - to.steps, semitones: from.semitones - to.semitones)
                         }
                         return e
                     }
