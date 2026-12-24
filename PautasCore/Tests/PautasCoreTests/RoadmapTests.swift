@@ -55,7 +55,7 @@ import Testing
             ("m(7M)", [0, 3, 7, 11]), ("°", [0, 3, 6]), ("°7", [0, 3, 6, 9]), ("dim", [0, 3, 6]), ("ø", [0, 3, 6, 10]), ("m7(b5)", [0, 3, 6, 10]), ("+", [0, 4, 8]), ("+7", [0, 4, 8, 10]),
             ("7(#5)", [0, 4, 8, 10]), ("6", [0, 4, 7, 9]), ("m6", [0, 3, 7, 9]), ("9", [0, 2, 4, 7]), ("m9", [0, 2, 3, 7]), ("7(9)", [0, 2, 4, 7, 10]), ("7M(9)", [0, 2, 4, 7, 11]),
             ("6/9", [0, 2, 4, 7, 9]), ("4", [0, 5, 7]), ("sus4", [0, 5, 7]), ("sus", [0, 5, 7]), ("2", [0, 2, 7]), ("sus2", [0, 2, 7]), ("7sus4", [0, 5, 7, 10]), ("5", [0, 7]),
-            ("7(b9)", [0, 1, 4, 7, 10]), ("7(#11)", [0, 4, 6, 7, 10]), ("7(b13)", [0, 4, 7, 8, 10]), ("7(13)", [0, 4, 7, 9, 10]),
+            ("7(b9)", [0, 1, 4, 7, 10]), ("7(#11)", [0, 4, 6, 7, 10]), ("7(b13)", [0, 4, 7, 8, 10]), ("7(13)", [0, 4, 7, 9, 10]), ("7+", [0, 4, 7, 11]), ("m7+", [0, 3, 7, 11]),
         ]
         for (k, tones) in kinds { #expect(ChordName.intervals(k) == tones, "\(k) \(ChordName.intervals(k))") }
         #expect(ChordName.midi("C/E", transposition: 0) == [40, 55, 60, 64])
@@ -71,6 +71,12 @@ import Testing
         #expect(Set(c.map(\.start)) == [0, 4 * q, 6 * q, 8 * q])
         #expect(c.filter { $0.start == 4 * q }.map { $0.midi % 12 }.sorted() == [0, 0, 4, 7])
         #expect(c.allSatisfy { $0.start + $0.length <= 12 * q })
+        // A harmonia de outra pauta substitui a anterior, e a repetida no mesmo tempo toca uma vez.
+        var piano = Score(title: "", instruments: [Instrument.with(id: "piano")], measureCount: 2)
+        piano.setChord("C", part: 0, staff: 0, measure: 0, tick: 0)
+        piano.setChord("C", part: 0, staff: 1, measure: 0, tick: 0)
+        piano.setChord("G", part: 0, staff: 1, measure: 1, tick: 0)
+        #expect(Performance(piano).chords.map { $0.midi % 12 }.sorted() == [0, 0, 2, 4, 7, 7, 7, 11])
         // O arquivo exportado não leva as cifras.
         #expect(MIDIFile.export(s).count < MIDIFile.export(s, metronome: true).count)
     }

@@ -210,7 +210,7 @@ enum ChordName {
     /// Semitons acima da fundamental. Como na cifra brasileira, 9, 11 e 13 sem sétima são notas acrescentadas, 4 é sus4 e 2 é sus2.
     static func intervals(_ kind: String) -> [Int] {
         var k = kind
-        for (a, b) in [("(", ""), (")", ""), (",", ""), (" ", ""), ("/", ""), ("♭", "b"), ("♯", "#"), ("maj7", "7M"), ("M7", "7M"), ("Δ", "7M"), ("maj", ""), ("min", "m"), ("ø", "m7b5"), ("º", "°"), ("dim", "°"), ("aug", "+"), ("5+", "+"), ("#5", "+"), ("5-", "b5")] {
+        for (a, b) in [("(", ""), (")", ""), (",", ""), (" ", ""), ("/", ""), ("♭", "b"), ("♯", "#"), ("7+5", "7#5"), ("7+", "7M"), ("maj7", "7M"), ("M7", "7M"), ("Δ", "7M"), ("maj", ""), ("min", "m"), ("ø", "m7b5"), ("º", "°"), ("dim", "°"), ("aug", "+"), ("5+", "+"), ("#5", "+"), ("5-", "b5")] {
             k = k.replacingOccurrences(of: a, with: b)
         }
         func take(_ s: String) -> Bool {
@@ -271,7 +271,7 @@ enum ChordName {
     /// Tipos do MusicXML e como cada um costuma ser cifrado. O primeiro é o usado ao importar sem texto.
     static let kinds: [(String, [String])] = [
         ("major", [""]), ("minor", ["m", "min", "-"]), ("augmented", ["aug", "+", "(#5)", "5+"]), ("diminished", ["dim", "°", "º"]),
-        ("dominant", ["7"]), ("major-seventh", ["7M", "maj7", "M7", "Δ"]), ("minor-seventh", ["m7", "min7", "-7"]),
+        ("dominant", ["7"]), ("major-seventh", ["7M", "maj7", "M7", "Δ", "7+"]), ("minor-seventh", ["m7", "min7", "-7"]),
         ("diminished-seventh", ["dim7", "°7", "º7"]), ("half-diminished", ["m7(b5)", "ø", "m7b5"]), ("major-minor", ["m(7M)", "mM7", "m7M"]),
         ("major-sixth", ["6"]), ("minor-sixth", ["m6"]), ("dominant-ninth", ["9", "7(9)"]), ("major-ninth", ["7M(9)", "maj9"]), ("minor-ninth", ["m9", "m7(9)"]),
         ("suspended-second", ["sus2"]), ("suspended-fourth", ["sus4", "4", "sus"]), ("power", ["5"]),

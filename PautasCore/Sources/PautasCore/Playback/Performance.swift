@@ -79,30 +79,30 @@ public struct Performance: Sendable {
         playChords(score)
     }
 
-    /// Cada cifra vale até a próxima da mesma pauta e é atacada de novo a cada compasso.
+    /// Cada cifra é atacada de novo a cada compasso.
     private mutating func playChords(_ score: Score) {
         struct Strike: Hashable {
             var start: Int
             var midi: [Int]
         }
         var played = Set<Strike>()
-        for (p, part) in score.parts.enumerated() {
-            let transposition = part.instrument.isPercussion ? 0 : score.transposition(part: p).semitones
-            for staff in part.staves where staff.contains(where: { $0.chords != nil }) {
-                var current: String?
-                for bar in bars {
-                    var marks = (staff[bar.measure].chords ?? []).filter { $0.tick < bar.length }
-                    if marks.first?.tick != 0, let current { marks.insert(ChordMark(tick: 0, text: current), at: 0) }
-                    for (i, c) in marks.enumerated() {
-                        let end = i + 1 < marks.count ? marks[i + 1].tick : bar.length
-                        let midi = ChordName.midi(c.text, transposition: transposition)
-                        // Voz e piano costumam trazer as mesmas cifras.
-                        guard played.insert(Strike(start: bar.start + c.tick, midi: midi)).inserted else { continue }
-                        for n in midi { chords.append(PlayedNote(part: p, start: bar.start + c.tick, length: max(1, (end - c.tick) * 24 / 25), midi: n, velocity: 58)) }
-                    }
-                    current = marks.last?.text ?? current
+        // A cifra vale até a próxima, de qualquer pauta: duas harmonias não soam juntas.
+        var current: (part: Int, midi: [Int])?
+        for bar in bars {
+            var marks: [(tick: Int, part: Int, midi: [Int])] = []
+            for (p, part) in score.parts.enumerated() {
+                let transposition = part.instrument.isPercussion ? 0 : score.transposition(part: p).semitones
+                for c in part.staves.flatMap({ $0[bar.measure].chords ?? [] }) where c.tick < bar.length && !marks.contains(where: { $0.tick == c.tick }) {
+                    marks.append((c.tick, p, ChordName.midi(c.text, transposition: transposition)))
                 }
             }
+            marks.sort { $0.tick < $1.tick }
+            if marks.first?.tick != 0, let current { marks.insert((0, current.part, current.midi), at: 0) }
+            for (i, c) in marks.enumerated() {
+                let end = i + 1 < marks.count ? marks[i + 1].tick : bar.length
+                for n in c.midi { chords.append(PlayedNote(part: c.part, start: bar.start + c.tick, length: max(1, (end - c.tick) * 24 / 25), midi: n, velocity: 58)) }
+            }
+            current = marks.last.map { ($0.part, $0.midi) } ?? current
         }
         chords.sort { ($0.start, $0.midi) < ($1.start, $1.midi) }
     }
