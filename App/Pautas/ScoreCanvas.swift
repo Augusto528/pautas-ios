@@ -51,6 +51,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     /// Até o primeiro gesto, a página fica no começo mesmo que as barras mudem de tamanho.
     private var untouched = true
     private var dragStart = CGPoint.zero
+    private var lastErased: CGPoint?
     private lazy var drag = UIPanGestureRecognizer(target: self, action: #selector(dragNotes))
     private lazy var pencilPan = UIPanGestureRecognizer(target: self, action: #selector(pencilDrag))
     private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(holdDrag))
@@ -333,7 +334,10 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     private func sweep(_ g: UIGestureRecognizer) {
         let p = g.location(in: content)
         if tool == .erase {
-            if let (page, q) = locate(p), let hit = editor.layout.pick(page: page, q, tolerance: 0.5) { editor.erase(hit.box, step: hit.step) }
+            // Depois de apagar algo, espera a borracha andar: a página muda e o vizinho não pode sair junto.
+            if g.state == .began { lastErased = nil }
+            if let l = lastErased, hypot(l.x - p.x, l.y - p.y) < layout.space { return }
+            if let (page, q) = locate(p), editor.erase(page: page, q, tolerance: 0.5, sweeping: true) { lastErased = p }
             return
         }
         switch g.state {

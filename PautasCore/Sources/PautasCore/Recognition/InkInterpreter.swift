@@ -32,7 +32,7 @@ public struct InkInterpreter: Sendable {
         }
         for g in groups {
             var job = StaffJob(
-                result: result, layout: layout, system: layout.pages[page].systems[g.hit.system], hit: g.hit, voice: voice, classifier: classifier)
+                result: result, layout: layout, page: page, system: layout.pages[page].systems[g.hit.system], hit: g.hit, voice: voice, classifier: classifier)
             job.run(g.strokes)
             result = job.result
             structural += job.structural
@@ -47,6 +47,8 @@ private struct StaffJob {
     var result: InkResult
     var structural: [(measure: Int, tick: Int, apply: (inout Score) -> Void)] = []
 
+    private let layout: ScoreLayout
+    private let page: Int
     private let part: Int
     private let staff: Int
     private let voice: Int
@@ -98,8 +100,10 @@ private struct StaffJob {
     private var strokes: [InkStroke] = []
     private var original: [InkStroke] = []
 
-    init(result: InkResult, layout: ScoreLayout, system: SystemBox, hit: ScoreLayout.Hit, voice: Int, classifier: InkClassifier) {
+    init(result: InkResult, layout: ScoreLayout, page: Int, system: SystemBox, hit: ScoreLayout.Hit, voice: Int, classifier: InkClassifier) {
         self.result = result
+        self.layout = layout
+        self.page = page
         self.voice = voice
         self.classifier = classifier
         part = hit.part
@@ -179,18 +183,31 @@ private struct StaffJob {
             let u = units[k]
             let area = u.bounds.insetBy(dx: 0.1, dy: 0.1)
             let hit = items.filter { i in i.isRest ? area.intersects(restBounds(i)) : i.heads.contains { area.intersects($0.bounds.insetBy(dx: 0.25, dy: 0.15)) } }
+            let small = u.bounds.width < 2.9 && u.bounds.height < 2.3
+            // Sobre um sinal e sem alcançar o centro de uma nota, só o sinal some.
+            if !hit.contains(where: { i in i.isRest || i.heads.contains { area.contains(CGPoint(x: $0.x, y: $0.y)) } }) {
+                let covered = CGRect(x: area.minX * sp, y: area.minY * sp + top, width: area.width * sp, height: area.height * sp)
+                let symbols = layout.symbols(page: page, in: covered, lines: !small)
+                if !symbols.isEmpty {
+                    for s in symbols {
+                        switch s {
+                        case .time(let m): structural.append((m, -1, { $0.erase(s) }))
+                        case .barline(let m): structural.append((m, Int.max, { $0.erase(s) }))
+                        default: result.score.erase(s)
+                        }
+                    }
+                    refreshItems()
+                    use(u)
+                    continue
+                }
+            }
             guard !hit.isEmpty else {
                 // Sem nada embaixo e do tamanho de uma cabeça, é uma cabeça preenchida em ziguezague.
-                if u.bounds.width < 2.9, u.bounds.height < 2.3 { units[k].symbol = .filledHead }
+                if small { units[k].symbol = .filledHead }
                 continue
             }
             result.score.delete(Set(hit.map(\.id)))
-            items = items.compactMap { i in
-                guard let l = result.score.location(of: i.id) else { return nil }
-                var i = i
-                i.event = result.score[l]
-                return i
-            }
+            refreshItems()
             use(u)
         }
 
@@ -420,6 +437,16 @@ private struct StaffJob {
         result.symbols += units.filter { used.isSuperset(of: $0.sources) }.map(\.symbol)
         // Traço que só foi aproveitado em parte também conta como usado.
         result.leftover += original.indices.filter { !used.contains($0) }.map { original[$0] }
+    }
+
+    /// Relê os eventos depois de apagar, para não gravar de volta o que saiu.
+    private mutating func refreshItems() {
+        items = items.compactMap { i in
+            guard let l = result.score.location(of: i.id) else { return nil }
+            var i = i
+            i.event = result.score[l]
+            return i
+        }
     }
 
     /// Grava as claves novas no instante em que foram escritas, contando as notas que entraram junto.

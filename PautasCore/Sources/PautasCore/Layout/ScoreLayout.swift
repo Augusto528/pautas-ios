@@ -24,12 +24,64 @@ public enum DrawOp: Sendable {
     }
 }
 
+extension DrawOp {
+    func bounds(_ space: CGFloat) -> CGRect {
+        switch self {
+        case .glyph(let g, let p, let s):
+            let m = g.metrics
+            let k = s * space
+            return CGRect(x: p.x + CGFloat(m.left) * k, y: p.y - CGFloat(m.top) * k, width: CGFloat(m.right - m.left) * k, height: CGFloat(m.top - m.bottom) * k)
+        case .text(let t, let p, _, let size, let align):
+            let w = CGFloat(t.count) * size * 0.5
+            return CGRect(x: p.x - (align == .left ? 0 : align == .center ? w / 2 : w), y: p.y - 0.75 * size, width: w, height: size)
+        default:
+            let s = samples
+            let x = s.map(\.x)
+            let y = s.map(\.y)
+            return CGRect(x: x.min()!, y: y.min()!, width: x.max()! - x.min()!, height: y.max()! - y.min()!)
+        }
+    }
+
+    /// Pontos ao longo de uma linha, curva ou contorno.
+    var samples: [CGPoint] {
+        let t = (0...40).map { CGFloat($0) / 40 }
+        func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+        switch self {
+        case .line(let a, let b, _): return t.map { mix(a, b, $0) }
+        case .curve(let a, let b, let c, let d, _):
+            return t.map { t in
+                let m = mix(b, c, t)
+                return mix(mix(mix(a, b, t), m, t), mix(m, mix(c, d, t), t), t)
+            }
+        case .polygon(let p): return p
+        case .glyph(_, let p, _), .text(_, let p, _, _, _): return [p]
+        }
+    }
+
+    func distance(to p: CGPoint, space: CGFloat) -> CGFloat {
+        switch self {
+        case .glyph, .text:
+            let r = bounds(space)
+            return hypot(max(r.minX - p.x, p.x - r.maxX, 0), max(r.minY - p.y, p.y - r.maxY, 0))
+        default:
+            let s = samples
+            return zip(s, s.dropFirst()).map { a, b in
+                let d = CGPoint(x: b.x - a.x, y: b.y - a.y)
+                let t = max(0, min(1, ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / max(0.0001, d.x * d.x + d.y * d.y)))
+                return hypot(a.x + t * d.x - p.x, a.y + t * d.y - p.y)
+            }.min() ?? .infinity
+        }
+    }
+}
+
 public struct DrawItem: Sendable {
     public var op: DrawOp
     /// Evento a que o desenho pertence, para destacar a seleção.
     public var event: UUID?
     /// Altura da nota, quando o desenho é de uma única cabeça.
     public var step: Int?
+    /// O que some quando este desenho é apagado sozinho. Nulo = só com a nota.
+    public var symbol: ScoreSymbol?
 }
 
 /// Área ocupada por um evento na página.
@@ -202,8 +254,39 @@ public struct ScoreLayout: Sendable {
         return Hit(system: best.system, part: best.staff.part, staff: best.staff.staff, staffTop: best.staff.top, measure: m)
     }
 
+    /// Símbolo sob um ponto que pode ser apagado sem apagar a nota. Nulo quando a nota está mais perto.
+    public func symbol(page: Int, _ p: CGPoint, tolerance: CGFloat = 0.8) -> ScoreSymbol? {
+        guard pages.indices.contains(page) else { return nil }
+        var best: (d: CGFloat, symbol: ScoreSymbol)?
+        for i in pages[page].items {
+            guard let s = i.symbol else { continue }
+            let d = i.op.distance(to: p, space: space)
+            if d < best?.d ?? tolerance * space { best = (d, s) }
+        }
+        guard let best else { return nil }
+        if let note = nearest(page: page, p, tolerance: tolerance), note.d <= best.d { return nil }
+        return best.symbol
+    }
+
+    /// Símbolos cobertos por um rabisco. Linhas e curvas, que passam perto de outras coisas, só com `lines`.
+    func symbols(page: Int, in rect: CGRect, lines: Bool) -> Set<ScoreSymbol> {
+        Set(pages[page].items.compactMap { i in
+            guard let s = i.symbol else { return nil }
+            switch i.op {
+            case .glyph, .text:
+                let b = i.op.bounds(space)
+                return rect.contains(CGPoint(x: b.midX, y: b.midY)) ? s : nil
+            default: return lines && i.op.samples.contains(where: rect.contains) ? s : nil
+            }
+        })
+    }
+
     /// Evento sob um ponto, com a cabeça tocada quando houver.
     public func pick(page: Int, _ p: CGPoint, tolerance: CGFloat = 1) -> (box: EventBox, step: Int?)? {
+        nearest(page: page, p, tolerance: tolerance).map { ($0.box, $0.step) }
+    }
+
+    private func nearest(page: Int, _ p: CGPoint, tolerance: CGFloat) -> (d: CGFloat, box: EventBox, step: Int?)? {
         guard pages.indices.contains(page) else { return nil }
         var best: (d: CGFloat, box: EventBox, step: Int?)?
         func distance(_ r: CGRect) -> CGFloat {
@@ -218,7 +301,7 @@ public struct ScoreLayout: Sendable {
             let d = distance(e.rect) + 0.2 * space
             if d < best?.d ?? tolerance * space { best = (d, e, nil) }
         }
-        return best.map { ($0.box, $0.step) }
+        return best
     }
 
     public func events(page: Int, in rect: CGRect) -> [EventBox] {
