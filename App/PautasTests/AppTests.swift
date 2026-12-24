@@ -63,7 +63,10 @@ import UIKit
     }
 
     @Test func playbackAdvancesAndPauses() async throws {
-        let e = try editor(score())
+        // Os outros testes ocupam a tela por alguns segundos: a música precisa durar mais que isso, senão acaba e volta ao começo.
+        var long = score()
+        long.appendMeasures(60)
+        let e = try editor(long)
         e.togglePlay()
         #expect(e.player.error == nil)
         #expect(e.player.isPlaying)
