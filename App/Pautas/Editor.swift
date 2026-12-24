@@ -53,6 +53,8 @@ final class Editor {
 
     /// Traços ainda sem significado, por página.
     private(set) var pendingInk: [Int: [InkStroke]] = [:]
+    /// Última escrita, enquanto nada mudou depois dela, para poder corrigir a leitura.
+    private(set) var lastInk: Correction?
     /// Exibido quando algo dá errado ou precisa de atenção.
     var message: String?
     /// Tela pedida por um toque na partitura.
@@ -71,6 +73,16 @@ final class Editor {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var dragOrigin: Score?
+
+    struct Correction {
+        var page: Int
+        var strokes: [InkStroke]
+        /// Como estava antes de escrever.
+        var before: Score
+        var layout: ScoreLayout
+        var voice: Int
+        var answers: [InkAnswer] = []
+    }
 
     struct Cursor: Equatable {
         var part = 0
@@ -106,6 +118,7 @@ final class Editor {
 
     private func replace(_ new: Score) {
         score = new
+        lastInk = nil
         if let v = visibleParts, v.contains(where: { $0 >= new.parts.count }) { visibleParts = nil } else { relayout() }
         cursor.part = min(cursor.part, max(0, new.parts.count - 1))
         if new.parts.indices.contains(cursor.part) { cursor.staff = min(cursor.staff, new.parts[cursor.part].staves.count - 1) }
@@ -183,21 +196,52 @@ final class Editor {
             return
         }
         let all = (pendingInk[page] ?? []) + strokes
+        let ink = Correction(page: page, strokes: all, before: score, layout: layout, voice: voice)
         let result = InkInterpreter(Handwriting.shared.profile).interpret(all, score: score, layout: layout, page: page, voice: voice)
         pendingInk[page] = result.leftover.isEmpty ? nil : result.leftover
         apply(result.score)
+        if score != ink.before { lastInk = ink }
+    }
+
+    /// Traços à espera de explicação ou, sem nenhum, a última escrita.
+    var correction: Correction? {
+        guard let page = pendingInk.keys.min() else { return lastInk }
+        return Correction(page: page, strokes: pendingInk[page]!, before: score, layout: layout, voice: voice)
+    }
+
+    /// Refaz a leitura com o que a pessoa disse. O engano some do histórico e os traços viram amostras da letra dela.
+    func correct(_ c: Correction, _ strokes: [InkStroke], _ meaning: InkAnswer.Meaning) {
+        guard let first = strokes.first?.points.first else { return }
+        var c = c
+        let answer = InkAnswer(meaning, strokes)
+        c.answers.removeAll { a in a.strokes.contains(where: strokes.contains) }
+        c.answers.append(answer)
+        let result = InkInterpreter(Handwriting.shared.profile).interpret(c.strokes, score: c.before, layout: c.layout, page: c.page, voice: c.voice, answers: c.answers)
+        let space = c.layout.space
+        let top = c.layout.hit(page: c.page, first)?.staffTop ?? first.y
+        for s in answer.samples(strokes.map { s in InkStroke(s.points.map { CGPoint(x: $0.x / space, y: ($0.y - top) / space) }) }) { Handwriting.shared.add(s) }
+        Task { await Handwriting.shared.refit() }
+        // Uma etapa só de desfazer: a leitura errada nunca aconteceu.
+        if c.before != score, undoStack.last == c.before {
+            undoStack.removeLast()
+            redoStack = []
+            if result.score != c.before { undoStack.append(c.before) }
+            replace(result.score)
+        } else {
+            apply(result.score)
+        }
+        pendingInk[c.page] = result.leftover.isEmpty ? nil : result.leftover
+        if result.leftover.contains(where: strokes.contains) {
+            message = "O Pautas guardou como você escreve este sinal, mas não achou a que nota ele pertence. Escreva-o mais perto da nota ou descarte."
+        }
+        if score != c.before {
+            lastInk = c
+        } else if result.leftover.isEmpty {
+            message = "O Pautas guardou como você escreve este sinal, mas a partitura não mudou: ele já estava ali."
+        }
     }
 
     func discardInk() { pendingInk = [:] }
-
-    /// Ensina que os traços pendentes de uma página formam um símbolo e tenta de novo.
-    func teach(_ symbol: InkSymbol, page: Int) {
-        guard let ink = pendingInk[page], let first = ink.first?.points.first else { return }
-        let space = layout.space
-        let top = layout.hit(page: page, first)?.staffTop ?? first.y
-        Handwriting.shared.add(InkSample(symbol: symbol, strokes: ink.map { s in InkStroke(s.points.map { CGPoint(x: $0.x / space, y: ($0.y - top) / space) }) }))
-        write([], page: page)
-    }
 
     // MARK: Seleção
 
@@ -490,6 +534,14 @@ final class Editor {
         let p = Performance(score)
         let bar = p.bars.first { $0.measure == cursor.measure }
         player.play(score, from: (bar?.start ?? 0) + min(cursor.tick, bar?.length ?? 0))
+        if let e = player.error { message = e }
+    }
+
+    /// Do primeiro ao último compasso com algo selecionado.
+    func playSelection() {
+        let measures = selection.compactMap { score.location(of: $0)?.measure }
+        guard let a = measures.min(), let b = measures.max(), let r = Performance(score).range(a...b) else { return }
+        player.play(score, from: r.lowerBound, to: r.upperBound)
         if let e = player.error { message = e }
     }
 

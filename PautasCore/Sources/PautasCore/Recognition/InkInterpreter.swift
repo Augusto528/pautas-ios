@@ -21,24 +21,29 @@ public struct InkInterpreter: Sendable {
         chords = ChordReader(profile)
     }
 
-    public func interpret(_ strokes: [InkStroke], score: Score, layout: ScoreLayout, page: Int, voice: Int) -> InkResult {
+    /// Os traços de `answers`, que devem estar em `strokes`, valem o que a pessoa disse.
+    public func interpret(_ strokes: [InkStroke], score: Score, layout: ScoreLayout, page: Int, voice: Int, answers: [InkAnswer] = []) -> InkResult {
         var result = InkResult(score: score, leftover: [], symbols: [], touched: [])
         // Mudanças que renumeram compassos ficam para o fim, da direita para a esquerda.
         var structural: [(measure: Int, tick: Int, apply: (inout Score) -> Void)] = []
-        var groups: [(key: [Int], hit: ScoreLayout.Hit, strokes: [InkStroke])] = []
+        var groups: [(key: [Int], hit: ScoreLayout.Hit, strokes: [InkStroke], answers: [InkAnswer])] = []
         for s in strokes where !s.points.isEmpty {
-            let b = s.bounds
+            // Os traços de uma resposta ficam juntos.
+            let answer = answers.first { $0.strokes.contains(s) }
+            let b = answer?.strokes.bounds ?? s.bounds
             guard let h = layout.hit(page: page, CGPoint(x: b.midX, y: b.midY)) else {
                 result.leftover.append(s)
                 continue
             }
             let key = [h.system, h.part, h.staff]
-            if let i = groups.firstIndex(where: { $0.key == key }) { groups[i].strokes.append(s) } else { groups.append((key, h, [s])) }
+            let i = groups.firstIndex { $0.key == key } ?? groups.count
+            if i == groups.count { groups.append((key, h, [], [])) }
+            if let answer { if !groups[i].answers.contains(answer) { groups[i].answers.append(answer) } } else { groups[i].strokes.append(s) }
         }
         for g in groups {
             var job = StaffJob(
                 result: result, layout: layout, page: page, system: layout.pages[page].systems[g.hit.system], hit: g.hit, voice: voice, classifier: classifier, chordReader: chords)
-            job.run(g.strokes)
+            job.run(g.strokes, g.answers)
             result = job.result
             structural += job.structural
         }
@@ -153,15 +158,33 @@ private struct StaffJob {
         hypot(max(r.minX - p.x, p.x - r.maxX, 0), max(r.minY - p.y, p.y - r.maxY, 0))
     }
 
-    mutating func run(_ all: [InkStroke]) {
-        let (chords, input) = readChords(all)
+    mutating func run(_ all: [InkStroke], _ answers: [InkAnswer]) {
+        var (chords, input) = readChords(all)
+        let unanswered = input.map(local)
         original = input
-        strokes = input.map(local)
-        var units = classifier.classify(strokes).units
+        var known: [InkUnit] = []
+        var figures: [(value: NoteValue, dots: Int, rest: Bool, sources: [Int])] = []
+        for a in answers {
+            let ink = a.strokes.map(local)
+            if case .chord(let text) = a.meaning {
+                chords.append(WrittenChord(x: ink.bounds.minX + min(0.6, ink.bounds.width / 2), text: text))
+                continue
+            }
+            let sources = Array(original.count..<original.count + ink.count)
+            original += a.strokes
+            switch a.meaning {
+            case .symbol(let s): known.append(InkUnit(s, ink, sources: sources))
+            case .figure(let value, let dots, let rest): figures.append((value, dots, rest, sources))
+            case .chord: break
+            }
+        }
+        strokes = original.map(local)
+        var units = classifier.classify(unanswered).units
         if units.contains(where: { $0.symbol.digit != nil && onStaff($0) }), timeSignature(units) == nil {
-            units = classifier.classify(strokes, allowDigitsOnStaff: false).units
+            units = classifier.classify(unanswered, allowDigitsOnStaff: false).units
         }
         separateDots(&units)
+        units += known
         var used = Set<Int>()  // traços aproveitados
         func use(_ u: InkUnit) { used.formUnion(u.sources) }
         func of(_ s: InkSymbol...) -> [InkUnit] { units.filter { s.contains($0.symbol) } }
@@ -286,6 +309,27 @@ private struct StaffJob {
             item.x = u.center.x
             item.measure = measure
             item.event.duration.value = value
+            notes.append(item)
+        }
+
+        for f in figures {
+            let ink = f.sources.map { strokes[$0] }
+            used.formUnion(f.sources)
+            let center = CGPoint(x: ink.bounds.midX, y: ink.bounds.midY)
+            if f.rest, f.value == .whole, f.dots == 0, result.score.parts[part].staves[staff][box(at: center.x).index].voices[voice].isEmpty { continue }
+            var item = newItem([])
+            if f.rest {
+                item.x = center.x
+                item.measure = box(at: center.x).index
+                item.event.duration.value = f.value
+            } else {
+                item = newItem(classifier.heads(ink, f.value).map { r in
+                    head(InkUnit(f.value.rawValue < 2 ? .openHead : .filledHead, [InkStroke([CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY)])], sources: []))
+                })
+                item.stem = f.value == .whole ? nil : ink.bounds
+                item.flags = max(0, f.value.rawValue - 2)
+            }
+            item.dots = f.dots
             notes.append(item)
         }
 

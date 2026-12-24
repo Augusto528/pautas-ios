@@ -347,6 +347,10 @@ extension Score {
         measures[measure + 1].repeatEnd = measures[measure].repeatEnd
         measures[measure].barline = nil
         measures[measure].repeatEnd = nil
+        for l in measures[measure].landmarks ?? [] where !l.atStart {
+            measures[measure].set(l, false)
+            measures[measure + 1].set(l, true)
+        }
         let total = capacity(at: measure)
         if tick > 0, tick < total {
             measures[measure].length = tick

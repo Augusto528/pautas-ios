@@ -155,6 +155,7 @@ extension MusicXML {
                     let tick = cursor + (abs(offset) < 1000 ? Int((offset * Double(ticksPerQuarter)).rounded()) : 0)
                     if let c = chord(child), (0..<ticksPerQuarter * 512).contains(tick) { score.setChord(c, part: part, staff: staff, measure: m, tick: tick) }
                 case "sound":
+                    landmark(child.attributes, "", signs: [], m)
                     if isFirst, let t = child.attributes["tempo"].flatMap(Double.init), t > 0, score.measures[m].tempo == nil {
                         score.measures[m].tempo = Tempo(bpm: t)
                     }
@@ -383,6 +384,7 @@ extension MusicXML {
                 score.measures[m].tempo = Tempo(bpm: t)
                 metronome = true
             }
+            if landmark(n.first("sound")?.attributes ?? [:], words ?? "", signs: n.all("direction-type").flatMap(\.children).map(\.name), m) { return }
             guard let words, !words.isEmpty else { return }
             if metronome {
                 score.measures[m].tempo?.text = words
@@ -391,6 +393,30 @@ extension MusicXML {
             } else {
                 pending[staff, default: Pending()].text = words
             }
+        }
+
+        /// Saltos vêm no `sound`, no sinal desenhado ou só no texto.
+        @discardableResult
+        private mutating func landmark(_ a: [String: String], _ words: String = "", signs: [String] = [], _ m: Int) -> Bool {
+            let t = words.lowercased().replacingOccurrences(of: " ", with: "")
+            let tail = t.contains("alfine") ? "Fine" : t.contains("coda") ? "Coda" : ""
+            var found: Landmark?
+            if a["dacapo"] == "yes" || t.hasPrefix("d.c") || t.hasPrefix("dacapo") {
+                found = Landmark(rawValue: "dc" + tail)
+            } else if a["dalsegno"] != nil || t.hasPrefix("d.s") || t.hasPrefix("dalsegno") {
+                found = Landmark(rawValue: "ds" + tail)
+            } else if a["tocoda"] != nil || t == "tocoda" || t == "paraacoda" {
+                found = .toCoda
+            } else if a["fine"] != nil || t == "fine" {
+                found = .fine
+            } else if a["segno"] != nil || signs.contains("segno") {
+                found = .segno
+            } else if a["coda"] != nil || signs.contains("coda") {
+                found = .coda
+            }
+            guard let found else { return false }
+            if isFirst { score.measures[m].set(found, true) }
+            return true
         }
 
         private var closingWedges: [(crescendo: Bool, from: UUID, staff: Int)] = []

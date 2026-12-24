@@ -43,7 +43,7 @@ struct ChordReader: Sendable {
     }
 
     /// Probabilidade de cada letra ou sinal. Na rede, maiúsculas têm 2,5 espaços de altura.
-    private func likely(_ s: [InkStroke], height: CGFloat) -> [Character: CGFloat] {
+    func likely(_ s: [InkStroke], height: CGFloat) -> [Character: CGFloat] {
         let k = 2.5 / max(height, 0.1)
         var out: [Character: CGFloat] = [:]
         for (c, p) in zip(SymbolNet.chordClasses, SymbolNet.chords.probabilities(s.map { $0.mapped { CGPoint(x: $0.x * k, y: $0.y * k) } })) {

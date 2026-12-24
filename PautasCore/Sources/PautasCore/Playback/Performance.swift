@@ -25,6 +25,8 @@ public struct Performance: Sendable {
 
     public private(set) var bars: [Bar] = []
     public private(set) var notes: [PlayedNote] = []
+    /// Cifras, tocadas ao piano. `part` é a parte em que cada uma está escrita.
+    public private(set) var chords: [PlayedNote] = []
     public private(set) var tempos: [TempoChange] = []
     public private(set) var beats: [Beat] = []
     public var totalTicks: Int { bars.last.map { $0.start + $0.length } ?? 0 }
@@ -74,14 +76,90 @@ public struct Performance: Sendable {
             }
         }
         notes.sort { ($0.start, $0.part, $0.midi) < ($1.start, $1.part, $1.midi) }
+        playChords(score)
     }
 
-    /// Ordem dos compassos com repetições e casas.
+    /// Cada cifra é atacada de novo a cada compasso.
+    private mutating func playChords(_ score: Score) {
+        struct Strike: Hashable {
+            var start: Int
+            var midi: [Int]
+        }
+        var played = Set<Strike>()
+        // A cifra vale até a próxima, de qualquer pauta: duas harmonias não soam juntas.
+        var current: (part: Int, midi: [Int])?
+        for bar in bars {
+            var marks: [(tick: Int, part: Int, midi: [Int])] = []
+            for (p, part) in score.parts.enumerated() {
+                let transposition = part.instrument.isPercussion ? 0 : score.transposition(part: p).semitones
+                for c in part.staves.flatMap({ $0[bar.measure].chords ?? [] }) where c.tick < bar.length && !marks.contains(where: { $0.tick == c.tick }) {
+                    marks.append((c.tick, p, ChordName.midi(c.text, transposition: transposition)))
+                }
+            }
+            marks.sort { $0.tick < $1.tick }
+            if marks.first?.tick != 0, let current { marks.insert((0, current.part, current.midi), at: 0) }
+            for (i, c) in marks.enumerated() {
+                let end = i + 1 < marks.count ? marks[i + 1].tick : bar.length
+                for n in c.midi { chords.append(PlayedNote(part: c.part, start: bar.start + c.tick, length: max(1, (end - c.tick) * 24 / 25), midi: n, velocity: 58)) }
+            }
+            current = marks.last.map { ($0.part, $0.midi) } ?? current
+        }
+        chords.sort { ($0.start, $0.midi) < ($1.start, $1.midi) }
+    }
+
+    /// Trecho a partir de `from`, com o tempo contado de zero e, se pedido, um compasso de contagem antes.
+    /// Devolve também a duração da contagem.
+    public func excerpt(from: Int, to: Int? = nil, countIn score: Score? = nil) -> (performance: Performance, lead: Int) {
+        let to = to ?? totalTicks
+        var out = self
+        var lead = 0
+        var count: [Beat] = []
+        if let score, let bar = bars.last(where: { $0.start <= from }) {
+            let time = score.time(at: bar.measure)
+            // Na anacruse, ou no meio do compasso, conta também os tempos que faltam.
+            lead = time.ticks + max(0, time.ticks - bar.length) + (from - bar.start)
+            count = stride(from: 0, to: lead, by: time.beatTicks).map { Beat(tick: $0, accented: $0 % time.ticks == 0) }
+        }
+        func moved(_ n: PlayedNote) -> PlayedNote? {
+            guard n.start >= from, n.start < to else { return nil }
+            var n = n
+            n.length = min(n.length, to - n.start)
+            n.start += lead - from
+            return n
+        }
+        out.notes = notes.compactMap(moved)
+        out.chords = chords.compactMap(moved)
+        out.beats = count + beats.filter { $0.tick >= from && $0.tick < to }.map { Beat(tick: $0.tick + lead - from, accented: $0.accented) }
+        let start = tempos.last { $0.tick <= from }?.quartersPerMinute ?? 100
+        out.tempos = [TempoChange(tick: 0, quartersPerMinute: start)]
+            + tempos.filter { $0.tick > from && $0.tick < to }.map { TempoChange(tick: $0.tick + lead - from, quartersPerMinute: $0.quartersPerMinute) }
+        out.bars = bars.filter { $0.start + $0.length > from && $0.start < to }.map { b in
+            let start = max(b.start, from)
+            return Bar(measure: b.measure, start: start + lead - from, length: min(b.start + b.length, to) - start)
+        }
+        return (out, lead)
+    }
+
+    /// Instantes em que o trecho entre dois compassos é tocado pela primeira vez.
+    public func range(_ measures: ClosedRange<Int>) -> Range<Int>? {
+        guard let first = bars.firstIndex(where: { $0.measure == measures.lowerBound }) else { return nil }
+        let last = bars[first...].first { $0.measure == measures.upperBound } ?? bars[first]
+        return bars[first].start..<last.start + last.length
+    }
+
+    /// Ordem dos compassos com repetições, casas e saltos.
     public static func order(_ measures: [MeasureInfo]) -> [Int] {
         var out: [Int] = []
         var m = 0
         var start = 0
         var pass = 1
+        /// Salto já feito. Na volta não se repete nada e vale a última casa.
+        var jump: Landmark?
+        func isLastEnding(_ m: Int) -> Bool {
+            let first = measures[...m].lastIndex { $0.ending == nil }.map { $0 + 1 } ?? 0
+            let end = measures[m...].firstIndex { $0.ending == nil } ?? measures.count
+            return measures[first..<end].compactMap { $0.ending?.max() }.max() == measures[m].ending?.max()
+        }
         // O limite protege contra marcações contraditórias.
         while m < measures.count, out.count < measures.count * 16 {
             let info = measures[m]
@@ -89,11 +167,21 @@ public struct Performance: Sendable {
                 start = m
                 pass = 1
             }
-            if let ending = info.ending, !ending.contains(pass) {
+            let marks = info.landmarks ?? []
+            if let ending = info.ending, jump == nil ? !ending.contains(pass) : !isLastEnding(m) {
                 m += 1
                 continue
             }
             out.append(m)
+            if let j = jump {
+                if marks.contains(.fine), j == .dcFine || j == .dsFine { break }
+                if marks.contains(.toCoda), j == .dcCoda || j == .dsCoda, let coda = measures[m...].dropFirst().firstIndex(where: { $0.landmarks?.contains(.coda) == true }) {
+                    m = coda
+                } else {
+                    m += 1
+                }
+                continue
+            }
             if let times = info.repeatEnd {
                 if pass < times {
                     pass += 1
@@ -102,7 +190,14 @@ public struct Performance: Sendable {
                 }
                 pass = 1
                 start = m + 1
-            } else if info.ending != nil, m + 1 < measures.count, measures[m + 1].ending == nil {
+            }
+            if let j = marks.first(where: Landmark.jumps.contains) {
+                jump = j
+                let segno = measures[...m].lastIndex { $0.landmarks?.contains(.segno) == true }
+                m = [.ds, .dsFine, .dsCoda].contains(j) ? segno ?? 0 : 0
+                continue
+            }
+            if info.repeatEnd == nil, info.ending != nil, m + 1 < measures.count, measures[m + 1].ending == nil {
                 pass = 1
                 start = m + 1
             }

@@ -69,6 +69,14 @@ public struct KeySignature: Codable, Hashable, Sendable {
         return 0
     }
 
+    /// Armadura do mesmo modo, `semitones` acima, com o menor número de acidentes.
+    public func transposed(_ semitones: Int) -> KeySignature {
+        var f = fifths + semitones * 7
+        while f > 6 { f -= 12 }
+        while f < -6 { f += 12 }
+        return semitones % 12 == 0 ? self : KeySignature(f)
+    }
+
     /// Armadura escrita para um instrumento cuja nota escrita soa `semitones` acima.
     public func written(forTransposition semitones: Int) -> KeySignature {
         var f = fifths - semitones * 7

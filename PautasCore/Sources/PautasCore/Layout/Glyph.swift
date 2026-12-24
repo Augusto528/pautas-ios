@@ -4,6 +4,8 @@ import Foundation
 public enum Glyph: UInt32, CaseIterable, Sendable {
     case brace = 0xE000
     case repeatDot = 0xE044
+    case segno = 0xE047
+    case coda = 0xE048
     case gClef = 0xE050
     case gClef8vb = 0xE052
     case cClef = 0xE05C
@@ -103,6 +105,8 @@ public enum Glyph: UInt32, CaseIterable, Sendable {
     private static let table: [Glyph: Metrics] = [
         .brace: M(0.336, 0.008, 0, 0.328, 3.988),
         .repeatDot: M(0.4, 0, -0.2, 0.4, 0.2),
+        .segno: M(2.228, 0.016, -0.108, 2.2, 3.036),
+        .coda: M(3.816, -0.016, -0.632, 3.82, 3.592),
         .gClef: M(2.684, 0, -2.632, 2.684, 4.392),
         .gClef8vb: M(2.656, 0, -3.512, 2.684, 4.392),
         .cClef: M(2.796, 0, -2.024, 2.796, 2.024),

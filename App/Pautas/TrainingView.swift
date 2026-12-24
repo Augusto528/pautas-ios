@@ -7,6 +7,8 @@ struct TrainingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var practice: Practice?
     @State private var clearing = false
+    @State private var importing = false
+    @State private var notice: String?
     private let hand = Handwriting.shared
 
     struct Practice: Identifiable {
@@ -29,6 +31,17 @@ struct TrainingView: View {
             .navigationTitle("Treinar com minha letra")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
             .fullScreenCover(item: $practice, onDismiss: { Task { await hand.refit() } }) { PracticeView(only: $0.only) }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                do {
+                    let url = try result.get()
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let n = try hand.importSamples(Data(contentsOf: url))
+                    notice = n == 0 ? "Você já tinha todas as amostras deste arquivo." : n == 1 ? "1 amostra nova." : "\(n) amostras novas."
+                    Task { await hand.refit() }
+                } catch { notice = error.localizedDescription }
+            }
+            .alert("Importar amostras", isPresented: .init(get: { notice != nil }, set: { if !$0 { notice = nil } })) {} message: { Text(notice ?? "") }
             .confirmationDialog("Apagar todas as amostras?", isPresented: $clearing, titleVisibility: .visible) {
                 Button("Apagar tudo", role: .destructive, action: hand.removeAll)
             } message: {
@@ -83,7 +96,7 @@ struct TrainingView: View {
         if !others.isEmpty {
             Section("Ensinados na partitura") {
                 ForEach(others.keys.sorted(), id: \.self) { id in
-                    LabeledContent(others[id]?.first?.symbol?.name ?? id, value: "\(others[id]?.count ?? 0)").swipeActions { forget(id) }
+                    LabeledContent(others[id]?.first?.symbol?.name ?? "Notas corrigidas", value: "\(others[id]?.count ?? 0)").swipeActions { forget(id) }
                 }
             }
         }
@@ -92,9 +105,10 @@ struct TrainingView: View {
     private var sharing: some View {
         Section {
             ShareLink("Exportar amostras", item: hand.url).disabled(hand.samples.isEmpty)
+            Button("Importar amostras") { importing = true }
             Button("Apagar todas as amostras", role: .destructive) { clearing = true }.disabled(hand.samples.isEmpty)
         } footer: {
-            Text("As amostras ficam só neste iPad. O arquivo exportado leva os traços, o nome de cada figura e o dia, sem o seu nome, e serve para melhorar o reconhecedor de todos.")
+            Text("As amostras ficam só neste iPad. Para levar a sua letra a outro aparelho, exporte aqui e importe lá. O arquivo exportado leva os traços, o nome de cada figura e o dia, sem o seu nome, e serve para melhorar o reconhecedor de todos.")
         }
     }
 }

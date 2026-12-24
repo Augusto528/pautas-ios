@@ -48,6 +48,16 @@ public struct InkSample: Codable, Equatable, Sendable {
         self.init(exercise: InkExercise(id: symbol.code, title: symbol.name, section: "", code: symbol.code), strokes: strokes)
     }
 
+    /// Nota corrigida na partitura, na altura em que foi escrita.
+    init(figure: InkFigure, strokes: [InkStroke]) {
+        let names = [1: "Whole-Note", 2: "Half-Note", 4: "Quarter-Note", 8: "Eighth-Note", 16: "Sixteenth-Note", 32: "Thirty-Two-Note"]
+        let single = figure.pontos == 0 && figure.posicoes.count == 1 ? names[figure.figura] : nil
+        self.init(exercise: InkExercise(id: single ?? InkSample.corrected, title: "", section: "", code: single, figures: [figure]), strokes: strokes)
+    }
+
+    /// Acordes e notas pontuadas corrigidos, que não têm exercício próprio no treino.
+    public static let corrected = "corrigida"
+
     private static func round(_ v: CGFloat) -> Double { (Double(v) * 1000).rounded() / 1000 }
 
     var strokes: [InkStroke] {

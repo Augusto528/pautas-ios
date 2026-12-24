@@ -57,9 +57,9 @@ import UIKit
         let q = AVAudioSequencer(audioEngine: rack.engine)
         try q.load(from: MIDIFile.export(score(), metronome: true), options: [])
         // A faixa de andamento pode aparecer antes das partes. Só o violino e o metrônomo tocam aqui.
-        let parts = q.tracks.suffix(3).map { $0.lengthInBeats }
-        #expect(q.tracks.count >= 3)
-        #expect(parts[0] > 3 && parts[2] > 3, "\(parts)")
+        let parts = q.tracks.suffix(4).map { $0.lengthInBeats }
+        #expect(q.tracks.count >= 4)
+        #expect(parts[0] > 3 && parts[3] > 3, "\(parts)")
     }
 
     @Test func playbackAdvancesAndPauses() async throws {
@@ -76,6 +76,72 @@ import UIKit
         #expect(t > ticksPerQuarter && !e.player.isPlaying)
         try await Task.sleep(for: .milliseconds(200))
         #expect(e.player.tick == t)
+    }
+
+    /// Toca só o trecho, com a contagem antes, e volta ao começo dele.
+    @Test func excerptPlaysWithCountIn() async throws {
+        var s = score()
+        s.appendMeasures(4)
+        s.measures[0].tempo = Tempo(bpm: 60)
+        s.setChord("Am7", part: 0, staff: 0, measure: 1, tick: 0)
+        let e = try editor(s)
+        e.player.countsIn = true
+        defer { e.player.countsIn = false }
+        e.player.play(s, from: 4 * ticksPerQuarter, to: 8 * ticksPerQuarter)
+        #expect(e.player.error == nil && e.player.isPlaying)
+        try await Task.sleep(for: .milliseconds(300))
+        // Ainda na contagem de quatro segundos.
+        #expect(e.player.position?.measure == 1 && e.player.tick == 4 * ticksPerQuarter)
+        e.player.stop()
+    }
+
+    @Test func chordsSoundInTheAudioFile() throws {
+        var s = Score(title: "Cifras", instruments: [Instrument.with(id: "violin")], measureCount: 1, tempo: Tempo(bpm: 240))
+        s.setChord("Am7", part: 0, staff: 0, measure: 0, tick: 0)
+        let url = URL.temporaryDirectory.appending(path: "c.wav")
+        try AudioExport.wav(s, to: url)
+        #expect(try peak(url) > 0.01)
+        try AudioExport.wav(s, to: url, chords: false)
+        #expect(try peak(url) < 0.001)
+    }
+
+    /// A correção troca a leitura errada em uma etapa só e vira amostra.
+    @Test func correctionReplacesTheReading() throws {
+        let e = try editor(Score(title: "Tinta", instruments: [Instrument.with(id: "violin")], measureCount: 4))
+        let (page, system, box) = try #require(e.layout.locate(measure: 1))
+        let (sp, top) = (e.layout.space, e.layout.pages[page].systems[system].staves[0].top)
+        let x = (box.contentX + box.x1) / 2
+        let middle = top + 2 * sp
+        let head = InkStroke((0...30).map { (i: Int) -> CGPoint in
+            let a = Double(i) / 4
+            return CGPoint(x: x + cos(a) * 0.6 * sp, y: middle + sin(a) * 0.4 * sp)
+        })
+        let stem = InkStroke((0...20).map { (i: Int) -> CGPoint in
+            CGPoint(x: x + 0.6 * sp, y: middle - Double(i) * 0.17 * sp)
+        })
+        let before = e.score
+        e.write([head, stem], page: page)
+        let c = try #require(e.correction)
+        let known = Handwriting.shared.samples.count
+        e.correct(c, c.strokes, .figure(.half, dots: 1, rest: false))
+        let notes = e.score.parts[0].staves[0][1].voices[0].filter { !$0.isRest }
+        #expect(notes.map(\.duration) == [PautasCore.Duration(.half, dots: 1)])
+        #expect(Handwriting.shared.samples.count == known + 1)
+        e.undo()
+        #expect(e.score == before && !e.canUndo)
+        Handwriting.shared.removeAll()
+    }
+
+    @Test func samplesComeBack() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let a = Handwriting(folder: folder.appending(path: "a")), b = Handwriting(folder: folder.appending(path: "b"))
+        let dot = InkStroke([CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 2)])
+        a.add(InkSample(exercise: InkExercise.all[0], strokes: [dot]))
+        let data = try Data(contentsOf: a.url)
+        #expect(try b.importSamples(data) == 1)
+        #expect(try b.importSamples(data) == 0)
+        #expect(Handwriting(folder: folder.appending(path: "b")).samples == a.samples)
+        #expect(throws: (any Error).self) { try b.importSamples(Data("{}".utf8)) }
     }
 
     /// Escrever texto antes não pode deslocar os símbolos musicais.
@@ -198,8 +264,8 @@ import UIKit
     /// Arquivo .mxl compactado de verdade, feito com `zip`.
     @Test func compressedMusicXML() throws {
         let data = try #require(Data(base64Encoded: MXLSample.base64))
-        let s = try MusicXML.importScore(CompressedMusicXML.extract(data), fallbackTitle: "x").score
+        let s = try MusicXML.importScore(Zip.score(data), fallbackTitle: "x").score
         #expect(s.parts[0].staves[0][0].voices[0].first?.notes.first?.pitch == Pitch("G", 4))
-        #expect(throws: (any Error).self) { try CompressedMusicXML.extract(data.prefix(60)) }
+        #expect(throws: (any Error).self) { try Zip.score(data.prefix(60)) }
     }
 }
