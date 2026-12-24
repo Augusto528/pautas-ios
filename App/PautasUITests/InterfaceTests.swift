@@ -30,9 +30,11 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.staticTexts["É a mesma música"].exists && app.staticTexts["Mesmo título, música diferente"].exists)
         sleep(1)
         shot("32-repetidas")
-        app.buttons["Importar"].firstMatch.tap()
-        XCTAssert(app.alerts["Importação concluída"].waitForExistence(timeout: 10))
+        // A biblioteca, atrás do editor, tem um botão com o mesmo nome.
+        app.navigationBars["2 partituras repetidas"].buttons["Importar"].tap()
+        let done = app.alerts.firstMatch.waitForExistence(timeout: 10)
         shot("33-importadas")
+        XCTAssert(done && app.staticTexts["Importação concluída"].exists)
         app.alerts.buttons.firstMatch.tap()
         app.buttons["Biblioteca"].firstMatch.tap()
         XCTAssert(app.buttons["Enviar"].waitForExistence(timeout: 10))

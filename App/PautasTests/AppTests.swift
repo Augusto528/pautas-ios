@@ -82,7 +82,8 @@ import UIKit
     @Test func excerptPlaysWithCountIn() async throws {
         var s = score()
         s.appendMeasures(4)
-        s.measures[0].tempo = Tempo(bpm: 60)
+        // Devagar, porque carregar os sons pode prender o teste por alguns segundos.
+        s.measures[0].tempo = Tempo(bpm: 10)
         s.setChord("Am7", part: 0, staff: 0, measure: 1, tick: 0)
         let e = try editor(s)
         e.player.countsIn = true
@@ -90,7 +91,7 @@ import UIKit
         e.player.play(s, from: 4 * ticksPerQuarter, to: 8 * ticksPerQuarter)
         #expect(e.player.error == nil && e.player.isPlaying)
         try await Task.sleep(for: .milliseconds(300))
-        // Ainda na contagem de quatro segundos.
+        // Ainda na contagem.
         #expect(e.player.position?.measure == 1 && e.player.tick == 4 * ticksPerQuarter)
         e.player.stop()
     }
