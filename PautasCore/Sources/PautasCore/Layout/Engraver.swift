@@ -102,6 +102,10 @@ struct Engraver {
                     clefLeft[c.tick] = left
                 }
                 spec.clefLeft.append(clefLeft)
+                for c in staff.chords ?? [] {
+                    let old = extents[c.tick] ?? (0, 0)
+                    extents[c.tick] = (left: old.left, right: max(old.right, textWidth(c.text, Self.chordSize)))
+                }
                 if let c = staff.clefs?.last { clefs[k] = c.clef }
             }
             spec.ticks = ticks
@@ -166,12 +170,11 @@ struct Engraver {
     private static let chordSize: CGFloat = 2.6
     private func textWidth(_ s: String, _ size: CGFloat) -> CGFloat { CGFloat(s.count) * size * 0.52 * sp }
 
-    /// Espaço que letra e cifra pedem, para as sílabas não se encostarem.
+    /// Espaço que a letra pede, para as sílabas não se encostarem.
     private func textExtent(_ e: Event) -> (left: CGFloat, right: CGFloat) {
         let widest = (e.lyrics ?? []).map { textWidth($0, Self.lyricSize) + ($0.hasSuffix("-") ? 0.6 * sp : 0) }.max() ?? 0
-        let chord = e.chord.map { textWidth($0, Self.chordSize) } ?? 0
         let half = headWidth / 2 * sp
-        return (max(0, widest / 2 - half), max(widest == 0 ? 0 : widest / 2 + half, chord))
+        return (max(0, widest / 2 - half), widest == 0 ? 0 : widest / 2 + half)
     }
 
     private static let graceScale: CGFloat = 0.62
@@ -622,7 +625,8 @@ struct Engraver {
             drawSlurs(&pen, placedByVoice[v], lane, voice: v, range: range, boxes: boxes, endX: endX)
         }
         drawDynamics(&pen, placedByVoice.flatMap { $0 }, lane, range: range, boxes: boxes, endX: endX)
-        drawLyricsAndChords(&pen, placedByVoice, endX: endX)
+        drawChords(&pen, lane, range: range, boxes: boxes)
+        drawLyrics(&pen, placedByVoice, endX: endX)
         for p in placedByVoice.joined() { pen.events.append(eventBox(p)) }
         return pen
     }
@@ -1183,17 +1187,25 @@ struct Engraver {
         }
     }
 
-    /// Cifras em uma linha acima de tudo, e as estrofes em linhas abaixo de tudo.
-    private func drawLyricsAndChords(_ pen: inout StaffPen, _ voices: [[Placed]], endX: CGFloat) {
-        let chords = voices.joined().filter { $0.event.chord != nil }
-        if !chords.isEmpty {
-            let line = min(pen.minY, -0.6 * sp) - 0.9 * sp
-            for p in chords {
+    /// Cifras em uma linha acima de tudo.
+    private func drawChords(_ pen: inout StaffPen, _ lane: (part: Int, staff: Int), range: Range<Int>, boxes: [MeasureBox]) {
+        let staff = score.parts[lane.part].staves[lane.staff]
+        guard range.contains(where: { staff[$0].chords != nil }) else { return }
+        let line = min(pen.minY, -0.6 * sp) - 0.9 * sp
+        for (m, box) in zip(range, boxes) {
+            for c in staff[m].chords ?? [] {
+                guard let x = box.columns.first(where: { $0.tick == c.tick })?.x else { continue }
                 pen.items.append(
-                    DrawItem(op: .text(p.event.chord!, CGPoint(x: p.x, y: line), .roman, size: Self.chordSize * sp, .left), event: p.event.id, symbol: .chord(p.event.id)))
+                    DrawItem(
+                        op: .text(c.text, CGPoint(x: x, y: line), .roman, size: Self.chordSize * sp, .left),
+                        symbol: .chord(part: lane.part, staff: lane.staff, measure: m, tick: c.tick)))
             }
-            pen.cover(line - 2.2 * sp)
         }
+        pen.cover(line - 2.2 * sp)
+    }
+
+    /// Estrofes em linhas abaixo de tudo.
+    private func drawLyrics(_ pen: inout StaffPen, _ voices: [[Placed]], endX: CGFloat) {
         let verses = voices.joined().map { $0.event.lyrics?.count ?? 0 }.max() ?? 0
         guard verses > 0 else { return }
         let first = max(pen.maxY, 4.6 * sp) + 2.4 * sp

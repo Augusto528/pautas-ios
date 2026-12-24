@@ -17,6 +17,7 @@ public enum MusicXML {
         for m in score.measures.indices { g = gcd(g, score.capacity(at: m)) }
         for e in score.parts.flatMap(\.staves).joined().flatMap(\.voices).joined() { g = gcd(g, e.ticks) }
         for c in score.parts.flatMap(\.staves).joined().flatMap({ $0.clefs ?? [] }) { g = gcd(g, c.tick) }
+        for c in score.parts.flatMap(\.staves).joined().flatMap({ $0.chords ?? [] }) { g = gcd(g, c.tick) }
 
         var x = Writer()
         x.raw("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>")
@@ -148,14 +149,20 @@ public enum MusicXML {
             for (s, staff) in part.staves.enumerated() {
                 let shown = score.shownAccidentals(part: p, staff: s, measure: m)
                 // Claves do meio do compasso vão antes das notas, cada uma no seu instante.
+                func jump(to tick: Int) {
+                    guard cursor != tick else { return }
+                    let ahead = tick > cursor
+                    x.open(ahead ? "forward" : "backup")
+                    x.leaf("duration", "\(abs(tick - cursor) / unit)")
+                    x.close(ahead ? "forward" : "backup")
+                    cursor = tick
+                }
+                for c in staff[m].chords ?? [] where c.tick < capacity {
+                    jump(to: c.tick)
+                    harmony(&x, c.text, staff: s + 1)
+                }
                 for c in staff[m].clefs ?? [] where c.tick < capacity {
-                    if cursor != c.tick {
-                        let ahead = c.tick > cursor
-                        x.open(ahead ? "forward" : "backup")
-                        x.leaf("duration", "\(abs(c.tick - cursor) / unit)")
-                        x.close(ahead ? "forward" : "backup")
-                        cursor = c.tick
-                    }
+                    jump(to: c.tick)
                     x.open("attributes")
                     writeClef(&x, c.clef, staff: s)
                     x.close("attributes")
@@ -186,7 +193,6 @@ public enum MusicXML {
                         if let t = e.expression {
                             direction(&x, "below", staff: staffNumber) { $0.leaf("words", t, ["font-style": "italic"]) }
                         }
-                        if let c = e.chord { harmony(&x, c, staff: staffNumber) }
                         if let d = e.dynamic {
                             direction(&x, "below", staff: staffNumber) {
                                 $0.open("dynamics")

@@ -14,7 +14,12 @@ public struct InkResult: Sendable {
 public struct InkInterpreter: Sendable {
     let classifier: InkClassifier
 
-    public init(_ profile: InkProfile = InkProfile()) { classifier = InkClassifier(profile) }
+    let chords: ChordReader
+
+    public init(_ profile: InkProfile = InkProfile()) {
+        classifier = InkClassifier(profile)
+        chords = ChordReader(profile)
+    }
 
     public func interpret(_ strokes: [InkStroke], score: Score, layout: ScoreLayout, page: Int, voice: Int) -> InkResult {
         var result = InkResult(score: score, leftover: [], symbols: [], touched: [])
@@ -32,7 +37,7 @@ public struct InkInterpreter: Sendable {
         }
         for g in groups {
             var job = StaffJob(
-                result: result, layout: layout, page: page, system: layout.pages[page].systems[g.hit.system], hit: g.hit, voice: voice, classifier: classifier)
+                result: result, layout: layout, page: page, system: layout.pages[page].systems[g.hit.system], hit: g.hit, voice: voice, classifier: classifier, chordReader: chords)
             job.run(g.strokes)
             result = job.result
             structural += job.structural
@@ -56,6 +61,7 @@ private struct StaffJob {
     private let top: CGFloat
     private let boxes: [MeasureBox]
     private let classifier: InkClassifier
+    private let chordReader: ChordReader
 
     private struct WrittenClef {
         var x: CGFloat
@@ -100,7 +106,8 @@ private struct StaffJob {
     private var strokes: [InkStroke] = []
     private var original: [InkStroke] = []
 
-    init(result: InkResult, layout: ScoreLayout, page: Int, system: SystemBox, hit: ScoreLayout.Hit, voice: Int, classifier: InkClassifier) {
+    init(result: InkResult, layout: ScoreLayout, page: Int, system: SystemBox, hit: ScoreLayout.Hit, voice: Int, classifier: InkClassifier, chordReader: ChordReader) {
+        self.chordReader = chordReader
         self.result = result
         self.layout = layout
         self.page = page
@@ -146,9 +153,10 @@ private struct StaffJob {
         hypot(max(r.minX - p.x, p.x - r.maxX, 0), max(r.minY - p.y, p.y - r.maxY, 0))
     }
 
-    mutating func run(_ input: [InkStroke]) {
+    mutating func run(_ all: [InkStroke]) {
+        let (chords, input) = readChords(all)
         original = input
-        strokes = input.map { s in s.mapped { CGPoint(x: $0.x / sp, y: ($0.y - top) / sp) } }
+        strokes = input.map(local)
         var units = classifier.classify(strokes).units
         if units.contains(where: { $0.symbol.digit != nil && onStaff($0) }), timeSignature(units) == nil {
             units = classifier.classify(strokes, allowDigitsOnStaff: false).units
@@ -408,6 +416,7 @@ private struct StaffJob {
 
         let ids = commit()
         placeClefs(ids)
+        placeChords(chords, ids)
         for s in spans {
             guard let from = ids[s.from], let to = ids[s.to], let a = result.score.location(of: from), let b = result.score.location(of: to) else { continue }
             if s.symbol != .arc {
@@ -437,6 +446,92 @@ private struct StaffJob {
         result.symbols += units.filter { used.isSuperset(of: $0.sources) }.map(\.symbol)
         // Traço que só foi aproveitado em parte também conta como usado.
         result.leftover += original.indices.filter { !used.contains($0) }.map { original[$0] }
+    }
+
+    private func local(_ s: InkStroke) -> InkStroke { s.mapped { CGPoint(x: $0.x / sp, y: ($0.y - top) / sp) } }
+
+    // MARK: Cifras
+
+    private struct WrittenChord {
+        var x: CGFloat
+        var text: String
+    }
+
+    /// Separa os traços que formam cifras acima da pauta. O resto segue como música.
+    private func readChords(_ all: [InkStroke]) -> (chords: [WrittenChord], rest: [InkStroke]) {
+        let ink = all.map(local)
+        let above = ink.indices.filter { i in
+            let b = ink[i].bounds
+            return b.maxY < 0.5 && b.midY < -0.7
+        }
+        // Peças de uma cifra ficam mais juntas que duas cifras.
+        var groups: [[Int]] = []
+        for i in above.sorted(by: { ink[$0].bounds.minX < ink[$1].bounds.minX }) {
+            let b = ink[i].bounds
+            if let last = groups.last {
+                let box = last.map { ink[$0] }.bounds
+                if b.minX - box.maxX < max(0.9, 0.55 * box.height), b.minY < box.maxY + 0.5, b.maxY > box.minY - 0.5 {
+                    groups[groups.count - 1].append(i)
+                    continue
+                }
+            }
+            groups.append([i])
+        }
+        var chords: [WrittenChord] = []
+        var used = Set<Int>()
+        func read(_ g: [Int]) {
+            let s = g.sorted().map { ink[$0] }
+            if s.contains(where: { k in classifier.classify([k]).units.first?.symbol == .scribble }) { return }
+            if let text = chordReader.read(s) {
+                chords.append(WrittenChord(x: s.bounds.minX + min(0.6, s.bounds.width / 2), text: text))
+                used.formUnion(g)
+            } else if let cut = g.indices.dropFirst().max(by: { gap(g, $0) < gap(g, $1) }), gap(g, cut) > 0.3 {
+                // Duas cifras próximas.
+                read(Array(g[..<cut]))
+                read(Array(g[cut...]))
+            }
+        }
+        func gap(_ g: [Int], _ i: Int) -> CGFloat { ink[g[i]].bounds.minX - g[..<i].map { ink[$0] }.bounds.maxX }
+        groups.forEach(read)
+        return (chords, all.indices.filter { !used.contains($0) }.map { all[$0] })
+    }
+
+    /// Cada cifra vale a partir da nota embaixo dela, ou do tempo mais próximo onde não há nota.
+    private mutating func placeChords(_ chords: [WrittenChord], _ ids: [UUID: UUID]) {
+        var taken: [Int: Set<Int>] = [:]
+        for c in chords.sorted(by: { $0.x < $1.x }) {
+            let b = box(at: c.x)
+            let measure = result.score.parts[part].staves[staff][b.index]
+            let capacity = result.score.capacity(at: b.index)
+            let beat = result.score.time(at: b.index).beatTicks
+            var known: [Int: CGFloat] = [:]
+            for voice in measure.voices {
+                var t = 0
+                for e in voice {
+                    if let x = items.first(where: { $0.id == e.id || ids[$0.id] == e.id })?.x { known[t] = x }
+                    t += e.ticks
+                }
+            }
+            let onsets = Set(known.keys)
+            // As colunas só valem se nada mudou neste compasso.
+            if !items.contains(where: { $0.isNew && $0.measure == b.index }) { for k in b.columns where known[k.tick] == nil { known[k.tick] = k.x + 0.6 } }
+            if known[0] == nil { known[0] = min(b.contentX + 1.4, known.values.min() ?? .infinity) }
+            known[max(capacity, (known.keys.max() ?? 0) + 1)] = b.x1
+            let marks = known.sorted { $0.key < $1.key }
+            func x(_ t: Int) -> CGFloat {
+                let i = max(1, marks.firstIndex { $0.key >= t } ?? marks.count - 1)
+                let (a, z) = (marks[i - 1], marks[i])
+                return a.value + (z.value - a.value) * CGFloat(t - a.key) / CGFloat(z.key - a.key)
+            }
+            let options = onsets.union(stride(from: 0, to: capacity, by: beat)).subtracting(taken[b.index] ?? [])
+            guard let tick = options.min(by: { p, q in
+                // Na dúvida, em cima da nota.
+                let (dp, dq) = (abs(x(p) - c.x) + (onsets.contains(p) ? 0 : 0.6), abs(x(q) - c.x) + (onsets.contains(q) ? 0 : 0.6))
+                return (dp, p) < (dq, q)
+            }) else { continue }
+            taken[b.index, default: []].insert(tick)
+            result.score.setChord(c.text, part: part, staff: staff, measure: b.index, tick: tick)
+        }
     }
 
     /// Relê os eventos depois de apagar, para não gravar de volta o que saiu.

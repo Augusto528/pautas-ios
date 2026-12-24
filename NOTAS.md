@@ -4,9 +4,9 @@ Versão de teste do Pautas para iPad (iPadOS 18 ou mais novo).
 
 **Novidades:**
 
-- Letra de música em até quatro estrofes, cifras e apojaturas, simples ou cortadas. Selecione uma nota e use o menu *Texto* ou o menu ao lado das articulações. As três saem no PDF e no MusicXML, e as apojaturas também tocam.
-- *Partes visíveis > Em sons reais* mostra clarinetes, trompas e outros transpositores na altura que soa. O PDF de cada parte continua como o músico lê.
-- Visual novo: a biblioteca abre com os primeiros compassos da última partitura, a tela de nova partitura mostra a primeira página enquanto você escolhe, e as barras do editor flutuam sobre a mesa.
+- **Cifras à mão:** escreva `C`, `F#`, `Bb`, `Am7`, `C7M` ou `G/B` acima da pauta. A cifra vai para a nota logo abaixo ou, em compasso vazio, para o tempo mais próximo. Escrever por cima troca e rabiscar apaga.
+- **Mais compassos:** o botão **+** depois da última barra acrescenta 4 compassos. Segure para escolher 1, 4, 8 ou 16.
+- *Treinar com minha letra* tem uma seção nova, *Cifras*, para ajustar as letras A a G à sua mão.
 
 **Verificado:** os testes automáticos da parte musical (edição, diagramação, reconhecimento com traços simulados, MIDI e MusicXML). No simulador de iPad: som de todos os instrumentos, exportação em WAV e PDF, conversão de um traço do PencilKit em nota e a aparência da partitura, a seleção, a reprodução com o cursor e o envio do PDF pela tela.
 

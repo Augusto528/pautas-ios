@@ -107,7 +107,7 @@ import Testing
         for (m, notes) in line.enumerated() {
             s.parts[0].staves[0][m].voices[0] = notes.map { Event(Duration($0.2), pitches: [Pitch($0.0, $0.1)]) }
             s.parts[1].staves[0][m].voices[0] = [Event(Duration(.whole), pitches: [Pitch("E", 4), Pitch("G", 4), Pitch("C", 5)])]
-            for (i, c) in [["C7M", nil, nil, "F#m7(b5)"], ["G7/B", nil, "Em"], ["Am7", nil, "Dm"], ["C"]][m].enumerated() { s.parts[0].staves[0][m].voices[0][i].chord = c }
+            for (beat, c) in [[(0, "C7M"), (2, "F#m7(b5)")], [(0, "G7/B"), (2, "Em")], [(0, "Am7"), (2, "Dm")], [(0, "C"), (2, "G7")]][m] { s.setChord(c, part: 0, staff: 0, measure: m, tick: beat * ticksPerQuarter) }
         }
         let first = s.parts[0].staves[0][0].voices[0][0].id
         s.setLyrics("Se_es-ta ru-a fos-se mi-nha eu man-da-va _ la-dri-lhar", on: [first], verse: 0)

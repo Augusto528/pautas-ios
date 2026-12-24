@@ -395,6 +395,21 @@ final class Editor {
         if !made { message = "Selecione notas vizinhas que somem \(n) figuras iguais, no mesmo compasso." }
     }
 
+    /// Instante da primeira nota selecionada, onde a cifra do menu entra.
+    private var chordPlace: (at: Location, tick: Int)? {
+        ordered.first.flatMap { score.location(of: $0) }.map { ($0, score.tick(of: $0)) }
+    }
+
+    var chord: String {
+        guard let (l, tick) = chordPlace else { return "" }
+        return score.parts[l.part].staves[l.staff][l.measure].chords?.first { $0.tick == tick }?.text ?? ""
+    }
+
+    func setChord(_ text: String) {
+        guard let (l, tick) = chordPlace else { return }
+        edit { $0.setChord(text, part: l.part, staff: l.staff, measure: l.measure, tick: tick) }
+    }
+
     func setText(_ text: String, _ field: WritableKeyPath<Event, String?>) {
         guard let first = ordered.first else { return }
         edit { $0.update([first]) { $0[keyPath: field] = text.isEmpty ? nil : text } }

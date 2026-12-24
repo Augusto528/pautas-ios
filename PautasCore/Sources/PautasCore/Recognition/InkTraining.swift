@@ -113,10 +113,13 @@ public struct InkExercise: Identifiable, Equatable, Sendable {
         var page = PageLayout()
         for i in 0..<5 { page.items.append(DrawItem(op: .line(CGPoint(x: 0, y: i), CGPoint(x: 8, y: i), width: 0.13))) }
         for (g, y) in code.flatMap({ InkSymbol(code: $0) })?.printed ?? [] { page.items.append(DrawItem(op: .glyph(g, CGPoint(x: 3, y: y), scale: 1))) }
+        if let s = code.flatMap({ InkSymbol(code: $0) }), s.chordOnly, let c = s.chordText {
+            page.items.append(DrawItem(op: .text(String(c), CGPoint(x: 4, y: -1.5), .roman, size: 3, .center)))
+        }
         return (page, CGRect(x: 0, y: -4.5, width: 8, height: 13), 1)
     }
 
-    public static let sections = ["Notas", "Pontos", "Figuras juntas", "Acordes", "Pausas", "Acidentes", "Claves e compassos", "Sinais"]
+    public static let sections = ["Notas", "Pontos", "Figuras juntas", "Acordes", "Pausas", "Acidentes", "Claves e compassos", "Sinais", "Cifras"]
 
     public static let all: [InkExercise] = {
         func notes(_ section: String, _ list: [(String, String, String?, [InkFigure])]) -> [InkExercise] {
@@ -156,6 +159,7 @@ public struct InkExercise: Identifiable, Equatable, Sendable {
             + symbols("Acidentes", [.sharp, .flat, .natural, .doubleSharp])
             + symbols("Claves e compassos", [.gClef, .fClef, .cClef, .commonTime, .cutTime, .time24, .time34, .time44, .time68])
             + symbols("Sinais", [.accent, .marcato, .fermata, .trill, .upBow, .downBow, .letterP, .letterM, .letterF])
+            + symbols("Cifras", [.chordA, .chordB, .chordC, .chordD, .chordE, .chordF, .chordG, .chordMinor, .chordMajor, .chordDiminished])
     }()
 }
 
@@ -213,6 +217,7 @@ public struct InkReader: Sendable {
         guard !ink.isEmpty else { return false }
         guard let expected = sample.esperado else {
             guard let symbol = sample.symbol else { return false }
+            if symbol.chordOnly { return interpreter.chords.letter(ink) == symbol.chordText }
             let r = interpreter.classifier.classify(ink)
             let got = r.units.map(\.symbol)
             // Uma fórmula também pode ser lida número por número.

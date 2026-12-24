@@ -17,6 +17,8 @@ public enum InkSymbol: String, Codable, CaseIterable, Hashable, Sendable {
     // Marcas
     case accent, marcato, fermata, trill, upBow, downBow
     case letterP, letterM, letterF, letterS, letterZ
+    // Cifras. Acidentes e números são os mesmos de cima.
+    case chordA, chordB, chordC, chordD, chordE, chordF, chordG, chordMinor, chordMajor, chordDiminished
     case scribble
 
     public var name: String {
@@ -57,6 +59,10 @@ public enum InkSymbol: String, Codable, CaseIterable, Hashable, Sendable {
         case .letterF: "Letra f"
         case .letterS: "Letra s"
         case .letterZ: "Letra z"
+        case .chordA, .chordB, .chordC, .chordD, .chordE, .chordF, .chordG: "Cifra \(chordText!)"
+        case .chordMinor: "Cifra: m de menor"
+        case .chordMajor: "Cifra: M de maior"
+        case .chordDiminished: "Cifra: ° de diminuto"
         case .scribble: "Rabisco para apagar"
         }
     }
@@ -73,11 +79,27 @@ public enum InkSymbol: String, Codable, CaseIterable, Hashable, Sendable {
 
     var letter: Character? { rawValue.hasPrefix("letter") ? rawValue.last.map { Character($0.lowercased()) } : nil }
 
+    /// Letra ou sinal que o símbolo representa em uma cifra.
+    var chordText: Character? {
+        switch self {
+        case .sharp: "#"
+        case .flat: "b"
+        case .chordMinor: "m"
+        case .chordMajor: "M"
+        case .chordDiminished: "°"
+        default: digit.map { Character("\($0)") } ?? (isChordLetter ? rawValue.last : nil)
+        }
+    }
+    private var isChordLetter: Bool { rawValue.hasPrefix("chord") && rawValue.count == 6 }
+    /// Só existe dentro de uma cifra.
+    var chordOnly: Bool { rawValue.hasPrefix("chord") }
+
     /// Símbolos cuja forma se aprende por exemplos. Os demais são só geometria.
     public static let teachable: [InkSymbol] = [
         .filledHead, .openHead, .flag, .sharp, .flat, .natural, .doubleSharp, .quarterRest, .eighthRest, .sixteenthRest,
         .thirtySecondRest, .gClef, .fClef, .cClef, .commonTime, .cutTime, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8,
         .digit9, .accent, .marcato, .fermata, .trill, .upBow, .downBow, .letterP, .letterM, .letterF, .letterS, .letterZ,
+        .chordA, .chordB, .chordC, .chordD, .chordE, .chordF, .chordG, .chordMinor, .chordMajor, .chordDiminished,
     ]
 }
 
