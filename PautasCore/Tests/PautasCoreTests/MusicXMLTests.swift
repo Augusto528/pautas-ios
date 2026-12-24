@@ -103,8 +103,9 @@ import Testing
         #expect(r.score.title == "Sem nome")
         #expect(r.score.key(at: 0).fifths == 0)
         #expect(r.score.capacity(at: 0) == q)
-        #expect(Performance(r.score).notes.map(\.midi) == [72])
-        #expect(r.warnings.count == 1)
+        #expect(Performance(r.score).notes.map(\.midi) == [69, 72])
+        #expect(r.score.bar(0).first?.grace?.slash == false)
+        #expect(r.warnings.isEmpty)
         #expect(r.score.bar(1).isEmpty)
     }
 

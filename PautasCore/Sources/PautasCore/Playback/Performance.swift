@@ -191,6 +191,14 @@ public struct Performance: Sendable {
                         if marks.contains(.staccato) { ratio = 0.5 }
                         if marks.contains(.staccatissimo) { ratio = 0.3 }
                         if marks.contains(.marcato) { ratio = 0.8 }
+                        // Apojaturas tomam o tempo do começo da nota: no máximo metade dela.
+                        let graces = e.isRest ? [] : e.grace?.notes ?? []
+                        let unit = graces.isEmpty ? 0 : min(e.grace!.slash ? ticksPerQuarter / 10 : ticksPerQuarter / 2, e.ticks / 2 / graces.count)
+                        for (g, n) in graces.enumerated() {
+                            out[m].append(
+                                PlayedNote(part: p, start: t + g * unit, length: max(1, unit), midi: score.soundingMidi(n.pitch, part: p), velocity: max(1, velocity(absolute, e) - 8)))
+                        }
+                        let late = unit * graces.count
                         var carried: [Pitch] = []
                         for n in e.notes {
                             if n.tied == true { carried.append(n.pitch) }
@@ -208,9 +216,9 @@ public struct Performance: Sendable {
                                 note = same
                             }
                             let base = PlayedNote(
-                                part: p, start: t, length: max(1, Int(length)), midi: part.instrument.soundingMidi(n.pitch),
+                                part: p, start: t + late, length: max(1, Int(length) - late), midi: score.soundingMidi(n.pitch, part: p),
                                 velocity: velocity(absolute, e))
-                            out[m] += ornament(base, n.pitch, marks, total: held, score: score, part: p, measure: m)
+                            out[m] += ornament(base, n.pitch, marks, total: held - late, score: score, part: p, measure: m)
                         }
                         sustained = carried
                     }
@@ -229,7 +237,7 @@ public struct Performance: Sendable {
         func neighbour(_ d: Int) -> Int {
             var q = Pitch(step: pitch.step + d)
             q.alter = key.alter(letterIndex: q.letterIndex)
-            return instrument.soundingMidi(q)
+            return score.soundingMidi(q, part: part)
         }
         func sequence(_ pitches: [Int], unit: Int) -> [PlayedNote] {
             pitches.enumerated().map { i, midi in

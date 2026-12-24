@@ -64,6 +64,7 @@ private struct FolderView: View {
     @State private var entries: [ProjectStore.Entry] = []
     @State private var creating = false
     @State private var importing = false
+    @State private var training = false
     @State private var namingFolder = false
     @State private var renaming: ProjectStore.Entry?
     @State private var deleting: ProjectStore.Entry?
@@ -71,35 +72,61 @@ private struct FolderView: View {
     @State private var name = ""
     @State private var notice: (title: String, text: String)?
 
+    private var isRoot: Bool { folder == store.root }
+
     var body: some View {
-        ScrollView {
-            if entries.isEmpty {
-                ContentUnavailableView {
-                    Label("Nenhuma partitura aqui", systemImage: "music.quarternote.3")
-                } description: {
-                    Text("Crie uma partitura ou importe um arquivo MusicXML ou MIDI.")
-                } actions: {
-                    Button("Nova partitura") { creating = true }.buttonStyle(.borderedProminent)
-                }
-                .padding(.top, 140)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190, maximum: 240), spacing: 28)], spacing: 32) {
-                ForEach(entries) { entry in card(entry).buttonStyle(.plain).contextMenu { menu(entry) } }
-            }
-            .padding(32)
+        VStack(spacing: 0) {
+            // Sempre escuro, para ter a mesma cor da barra de cima.
+            if isRoot { Stage(store: store, latest: latest, open: open) { creating = true }.environment(\.colorScheme, .dark) }
+            shelf
         }
         .background(Color("Mesa"))
-        .navigationTitle(title)
+        .navigationTitle(isRoot ? "" : title)
+        .navigationBarTitleDisplayMode(isRoot ? .inline : .automatic)
+        // Sobre o palco escuro, os botões e a hora ficam claros.
+        .toolbarColorScheme(isRoot ? .dark : nil, for: .navigationBar)
+        .toolbarBackground(isRoot ? AnyShapeStyle(Color("Palco")) : AnyShapeStyle(.bar), for: .navigationBar)
+        .toolbarBackground(isRoot ? .visible : .automatic, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { TrainingButton() }
+            ToolbarItem(placement: .topBarLeading) {
+                Button { training = true } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "pencil.and.scribble")
+                        Text("Treinar com minha letra").fixedSize()
+                    }
+                }
+                .tint(isRoot ? .white : nil)
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Nova pasta", systemImage: "folder.badge.plus") {
                     name = ""
                     namingFolder = true
                 }
-                Button("Importar", systemImage: "square.and.arrow.down") { importing = true }
-                Button("Nova partitura", systemImage: "plus") { creating = true }
+                .tint(isRoot ? .white : nil)
+                Button("Importar", systemImage: "square.and.arrow.down") { importing = true }.tint(isRoot ? .white : nil)
             }
+        }
+    }
+
+    private var latest: ProjectStore.Entry? { entries.first { !$0.isFolder } }
+
+    private var shelf: some View {
+        ScrollView {
+            if entries.isEmpty, !isRoot {
+                ContentUnavailableView {
+                    Label("Nenhuma partitura aqui", systemImage: "music.quarternote.3")
+                } description: {
+                    Text("Crie uma partitura ou importe um arquivo MusicXML ou MIDI.")
+                } actions: {
+                    Button("Importar") { importing = true }
+                }
+                .padding(.top, 60)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 30, alignment: .top)], alignment: .leading, spacing: 34) {
+                Button { creating = true } label: { BlankSheet() }.buttonStyle(.plain)
+                ForEach(entries) { entry in card(entry).buttonStyle(.plain).contextMenu { menu(entry) } }
+            }
+            .padding(32)
         }
         .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in reload() }
@@ -109,6 +136,7 @@ private struct FolderView: View {
                 attempt { open(try store.create(score, in: folder)) }
             }
         }
+        .fullScreenCover(isPresented: $training) { TrainingView() }
         .sheet(item: $moving) { entry in
             FolderPicker(store: store) { target in attempt { try store.move(entry.url, to: target) } }
         }
@@ -176,29 +204,138 @@ private struct Card: View {
     let store: ProjectStore
     let entry: ProjectStore.Entry
     @State private var image: UIImage?
+    @State private var count = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
                 if entry.isFolder {
-                    RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.12))
-                    Image(systemName: "folder.fill").font(.system(size: 54)).foregroundStyle(.tint)
+                    Portfolio(count: count)
                 } else {
-                    Rectangle().fill(.white).shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                    Rectangle().fill(.white).shadow(color: Color("Palco").opacity(0.22), radius: 7, y: 4)
                     if let image { Image(uiImage: image).resizable().scaledToFit() }
                 }
             }
             .aspectRatio(595.0 / 842, contentMode: .fit)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name).font(.headline).lineLimit(2)
+                Text(entry.name).font(.system(.headline, design: .serif)).lineLimit(2)
                 Text(entry.modified, format: .dateTime.day().month().year().hour().minute()).font(.caption).foregroundStyle(.secondary)
             }
         }
         .contentShape(.rect)
         .task(id: entry) {
-            guard !entry.isFolder else { return }
+            guard !entry.isFolder else {
+                count = (try? store.entries(in: entry.url).count) ?? 0
+                return
+            }
             image = await Task.detached(priority: .utility) { [store, entry] in thumbnail(store, entry.url) }.value
         }
+    }
+}
+
+/// Capa de pasta de partituras, com a lombada em latão.
+private struct Portfolio: View {
+    let count: Int
+
+    var body: some View {
+        UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 3, bottomTrailingRadius: 12, topTrailingRadius: 12).fill(Color("Palco"))
+            .overlay(alignment: .leading) { Rectangle().fill(Color("Latao")).frame(width: 9).padding(.leading, 14) }
+            .overlay {
+                VStack(spacing: 4) {
+                    Text("\(count)").font(.system(size: 44, weight: .semibold, design: .serif))
+                    Text(count == 1 ? "item" : "itens").font(.subheadline)
+                }
+                .foregroundStyle(.white)
+                .padding(.leading, 20)
+            }
+            .shadow(color: Color("Palco").opacity(0.25), radius: 7, y: 4)
+    }
+}
+
+/// Folha pautada vazia: é onde se começa uma partitura.
+private struct BlankSheet: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Canvas { context, size in
+                let gap = size.width / 48
+                for system in 0..<5 {
+                    let top = size.height * (0.16 + 0.165 * Double(system))
+                    for line in 0..<5 {
+                        let y = top + Double(line) * gap
+                        context.stroke(Path { $0.move(to: CGPoint(x: size.width * 0.1, y: y)); $0.addLine(to: CGPoint(x: size.width * 0.9, y: y)) }, with: .color(Color("Tinta").opacity(0.38)), lineWidth: 0.7)
+                    }
+                }
+            }
+            .background(.white)
+            .overlay { Image(systemName: "plus").font(.title.weight(.semibold)).foregroundStyle(.white).frame(width: 60, height: 60).background(Color("Palco"), in: .circle) }
+            .aspectRatio(595.0 / 842, contentMode: .fit)
+            .shadow(color: Color("Palco").opacity(0.22), radius: 7, y: 4)
+            Text("Nova partitura").font(.system(.headline, design: .serif))
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Nova partitura")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Alto da biblioteca: os primeiros compassos da última partitura, prontos para continuar.
+private struct Stage: View {
+    let store: ProjectStore
+    let latest: ProjectStore.Entry?
+    let open: (URL) -> Void
+    let create: () -> Void
+    @State private var music: (title: String, composer: String, image: UIImage)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .lastTextBaseline, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(latest == nil ? "Pautas" : music?.title ?? latest?.name ?? "").font(.system(size: 40, weight: .semibold, design: .serif)).lineLimit(1).minimumScaleFactor(0.6)
+                    if let composer = music?.composer, !composer.isEmpty { Text(composer).font(.title3).opacity(0.75) }
+                    if latest == nil { Text("Escreva com o lápis e a música vira partitura.").font(.title3).opacity(0.75) }
+                }
+                Spacer()
+                Button { if let latest { open(latest.url) } else { create() } } label: {
+                    Text(latest == nil ? "Começar" : "Continuar").font(.headline).foregroundStyle(Color("Breu")).padding(.horizontal, 22).padding(.vertical, 12)
+                        .background(Color("Latao"), in: .capsule)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 32)
+            staff
+        }
+        .foregroundStyle(.white)
+        .padding(.top, 14)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity)
+        .background(Color("Palco").ignoresSafeArea(edges: .top))
+        .task(id: latest) {
+            guard let latest else {
+                music = nil
+                return
+            }
+            music = await Task.detached(priority: .userInitiated) { [store] () -> (title: String, composer: String, image: UIImage)? in
+                guard let score = try? store.load(latest.url), let image = Incipit.image(score, space: 11, width: 1500, height: 170) else { return nil }
+                return (score.title.isEmpty ? latest.name : score.title, score.composer, image)
+            }.value
+        }
+    }
+
+    /// A pauta atravessa a tela e some na margem direita.
+    private var staff: some View {
+        // A imagem é mais larga que a tela, então fica por cima e não conta na largura.
+        Color.clear.frame(height: 170).overlay(alignment: .leading) {
+            if let music {
+                Image(uiImage: music.image).opacity(0.92)
+            } else {
+                VStack(spacing: 9.6) { ForEach(0..<5, id: \.self) { _ in Rectangle().frame(height: 1.4) } }.opacity(0.5)
+            }
+        }
+        .clipped()
+        .padding(.leading, 32)
+        .mask { LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing) }
+        .accessibilityHidden(true)
     }
 }
 
@@ -246,43 +383,28 @@ struct NewScoreView: View {
     @State private var measures = 32
     @State private var landscape = false
 
+    private var score: Score {
+        var s = Score(
+            title: title.isEmpty ? "Sem título" : title, composer: composer, instruments: instruments.map(Instrument.with), measureCount: measures,
+            time: TimeSignature(beats, unit), key: KeySignature(fifths), tempo: Tempo(bpm: bpm))
+        s.landscape = landscape
+        return s
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Título", text: $title)
-                    TextField("Compositor", text: $composer)
-                }
-                Section("Instrumentos") {
-                    Picker("Formação", selection: $instruments) {
-                        ForEach(Ensemble.all) { Text($0.name).tag($0.instrumentIDs) }
-                        if !Ensemble.all.contains(where: { $0.instrumentIDs == instruments }) { Text("Personalizada").tag(instruments) }
-                    }
-                    ForEach(Array(instruments.enumerated()), id: \.offset) { Text(Instrument.with(id: $0.element).name) }
-                        .onDelete { instruments.remove(atOffsets: $0) }
-                        .onMove { instruments.move(fromOffsets: $0, toOffset: $1) }
-                    InstrumentMenu(label: "Adicionar instrumento") { instruments.append($0.id) }
-                }
-                Section("Música") {
-                    TimePicker(beats: $beats, unit: $unit)
-                    Picker("Armadura", selection: $fifths) { ForEach(-7...7, id: \.self) { Text(KeySignature($0).name).tag($0) } }
-                    LabeledContent("Andamento") {
-                        Stepper("\(Int(bpm)) semínimas por minuto", value: $bpm, in: 20...300, step: 2)
-                    }
-                    Stepper("\(measures) compassos", value: $measures, in: 1...500)
-                    Toggle("Página deitada", isOn: $landscape)
-                }
+            HStack(spacing: 0) {
+                form
+                if !instruments.isEmpty { FirstPage(score: score).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
+            .background(Color("Mesa"))
             .navigationTitle("Nova partitura")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Criar") {
-                        var s = Score(
-                            title: title.isEmpty ? "Sem título" : title, composer: composer, instruments: instruments.map(Instrument.with), measureCount: measures,
-                            time: TimeSignature(beats, unit), key: KeySignature(fifths), tempo: Tempo(bpm: bpm))
-                        s.landscape = landscape
+                        let s = score
                         dismiss()
                         create(s)
                     }
@@ -290,6 +412,59 @@ struct NewScoreView: View {
                 }
             }
         }
+        .presentationSizing(.page)
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                TextField("Título", text: $title)
+                TextField("Compositor", text: $composer)
+            }
+            Section("Instrumentos") {
+                Picker("Formação", selection: $instruments) {
+                    ForEach(Ensemble.all) { Text($0.name).tag($0.instrumentIDs) }
+                    if !Ensemble.all.contains(where: { $0.instrumentIDs == instruments }) { Text("Personalizada").tag(instruments) }
+                }
+                ForEach(Array(instruments.enumerated()), id: \.offset) { Text(Instrument.with(id: $0.element).name) }
+                    .onDelete { instruments.remove(atOffsets: $0) }
+                    .onMove { instruments.move(fromOffsets: $0, toOffset: $1) }
+                InstrumentMenu(label: "Adicionar instrumento") { instruments.append($0.id) }
+            }
+            Section("Música") {
+                TimePicker(beats: $beats, unit: $unit)
+                Picker("Armadura", selection: $fifths) { ForEach(-7...7, id: \.self) { Text(KeySignature($0).name).tag($0) } }
+                LabeledContent("Andamento") {
+                    Stepper("\(Int(bpm)) semínimas por minuto", value: $bpm, in: 20...300, step: 2)
+                }
+                Stepper("\(measures) compassos", value: $measures, in: 1...500)
+                Toggle("Página deitada", isOn: $landscape)
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+}
+
+/// A primeira página, redesenhada a cada escolha.
+private struct FirstPage: View {
+    let score: Score
+
+    var body: some View {
+        var short = score
+        // Só a primeira página interessa: menos compassos deixam a prévia imediata.
+        if short.measures.count > 40 { short.deleteMeasures(40...(short.measures.count - 1)) }
+        let layout = ScoreLayout(short)
+        return Canvas { context, size in
+            context.withCGContext { cg in
+                cg.scaleBy(x: size.width / layout.pageSize.width, y: size.width / layout.pageSize.width)
+                ScoreRenderer.draw(layout.pages[0], space: layout.space, in: cg)
+            }
+        }
+        .aspectRatio(layout.pageSize.width / layout.pageSize.height, contentMode: .fit)
+        .background(.white)
+        .shadow(color: Color("Palco").opacity(0.22), radius: 9, y: 4)
+        .accessibilityElement()
+        .accessibilityLabel("Prévia da primeira página")
     }
 }
 

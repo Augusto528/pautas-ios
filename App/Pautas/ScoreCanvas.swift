@@ -75,10 +75,11 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         addSubview(scroll)
         scroll.addSubview(content)
 
-        playheadView.backgroundColor = UIColor.tintColor.withAlphaComponent(0.75)
+        playheadView.backgroundColor = UIColor(named: "Latao")
+        playheadView.layer.cornerRadius = 1.2
         playheadView.isHidden = true
-        cursorView.backgroundColor = UIColor.tintColor.withAlphaComponent(0.35)
-        marquee.backgroundColor = UIColor.tintColor.withAlphaComponent(0.12)
+        cursorView.backgroundColor = UIColor(named: "Selecao")?.withAlphaComponent(0.35)
+        marquee.backgroundColor = UIColor(named: "Selecao")?.withAlphaComponent(0.12)
         marquee.layer.borderWidth = 1
         marquee.isHidden = true
         for v in [cursorView, playheadView, marquee] {
@@ -230,7 +231,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         let s = layout.pages[page].systems[system]
         let f = pageFrame(page)
         playheadView.isHidden = false
-        playheadView.frame = CGRect(x: f.minX + box.x(at: playhead.tick), y: f.minY + s.top - 2 * layout.space, width: 1.6, height: s.bottom - s.top + 4 * layout.space)
+        playheadView.frame = CGRect(x: f.minX + box.x(at: playhead.tick), y: f.minY + s.top - 2 * layout.space, width: 2.4, height: s.bottom - s.top + 4 * layout.space)
         // Mantém o sistema que está tocando à vista.
         let area = scroll.convert(playheadView.frame, from: content).insetBy(dx: 0, dy: -20)
         let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
@@ -346,7 +347,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
             marquee.isHidden = false
             marquee.frame = CGRect(origin: p, size: .zero)
         case .changed:
-            marquee.layer.borderColor = tintColor.cgColor
+            marquee.layer.borderColor = UIColor(named: "Selecao")?.cgColor
             marquee.frame = CGRect(x: min(p.x, dragStart.x), y: min(p.y, dragStart.y), width: abs(p.x - dragStart.x), height: abs(p.y - dragStart.y))
         case .ended:
             marquee.isHidden = true
@@ -402,9 +403,10 @@ private final class PageView: UIView {
         backgroundColor = .white
         isOpaque = true
         contentMode = .redraw
-        layer.shadowOpacity = 0.12
-        layer.shadowRadius = 6
-        layer.shadowOffset = CGSize(width: 0, height: 2)
+        layer.shadowColor = UIColor(named: "Palco")?.cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowRadius = 9
+        layer.shadowOffset = CGSize(width: 0, height: 4)
         isAccessibilityElement = true
         overrideUserInterfaceStyle = .light
     }
@@ -413,7 +415,7 @@ private final class PageView: UIView {
     func set(page: PageLayout, space: CGFloat, selection: Set<UUID>, step: Int?, ink: [InkStroke]) {
         self.page = page
         self.space = space
-        highlight = ScoreRenderer.Highlight(events: selection, step: step, color: tintColor)
+        highlight = ScoreRenderer.Highlight(events: selection, step: step)
         self.ink = ink
         setNeedsDisplay()
     }

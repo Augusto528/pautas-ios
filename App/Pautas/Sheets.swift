@@ -35,6 +35,7 @@ struct PartsView: View {
                 .onMove { from, to in editor.edit { $0.parts.move(fromOffsets: from, toOffset: to) } }
                 InstrumentMenu(label: "Adicionar instrumento") { i in editor.edit { $0.addPart(i) } }
             }
+            .onDesk()
             .navigationTitle("Instrumentos")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
@@ -150,6 +151,7 @@ struct MeasureView: View {
                 }
             }
             .sheet(isPresented: $newClef) { ClefView(editor: editor, at: editor.cursor) }
+            .onDesk()
             .navigationTitle("Compasso \(m + 1)")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") {
                 if rehearsal != info.rehearsal ?? "" { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
@@ -192,6 +194,7 @@ struct InfoView: View {
                 Toggle("Tamanho automático da pauta", isOn: $automatic)
                 if !automatic { LabeledContent("Tamanho da pauta") { Slider(value: $space, in: 2.5...8) } }
             }
+            .onDesk()
             .navigationTitle("Título e página")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
@@ -241,6 +244,7 @@ struct VersionsView: View {
                 }
             }
             .overlay { if versions.isEmpty { ContentUnavailableView("Nenhuma versão salva", systemImage: "clock", description: Text("Use \"Salvar versão\" para guardar o estado atual.")) } }
+            .onDesk()
             .navigationTitle("Versões")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
         }
@@ -277,6 +281,7 @@ struct HandwritingView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .onDesk()
             .navigationTitle("Escrita à mão")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
         }

@@ -117,6 +117,7 @@ extension MusicXML {
             var text: String?
             var expression: String?
             var wedge: (number: String, crescendo: Bool)?
+            var chord: String?
         }
 
         mutating func read(_ measures: [Node]) throws {
@@ -139,6 +140,7 @@ extension MusicXML {
             var pending: [Int: Pending] = [:]
             var tuplets: [String: (value: Tuplet, unit: Int, used: Int)] = [:]
             var chordTarget: (staff: Int, voice: Int)?
+            var graces: [Int: Grace] = [:]
             let staves = score.parts[part].staves.count
 
             for child in node.children {
@@ -148,21 +150,30 @@ extension MusicXML {
                 case "forward": cursor += ticks(child)
                 case "barline": barline(child, m)
                 case "direction": direction(child, m, &pending)
+                case "harmony":
+                    let staff = max(0, min(staves - 1, (child.text("staff").flatMap(Int.init) ?? 1) - 1))
+                    if let c = chord(child) { pending[staff, default: Pending()].chord = c }
                 case "sound":
                     if isFirst, let t = child.attributes["tempo"].flatMap(Double.init), t > 0, score.measures[m].tempo == nil {
                         score.measures[m].tempo = Tempo(bpm: t)
                     }
                 case "note":
-                    if child.first("grace") != nil {
-                        warnings.insert("Apojaturas não são aceitas e foram omitidas.")
-                        continue
-                    }
                     if child.first("cue") != nil {
                         warnings.insert("Notas de deixa foram omitidas.")
                         continue
                     }
                     let staff = max(0, min(staves - 1, (child.text("staff").flatMap(Int.init) ?? 1) - 1))
                     let isChord = child.first("chord") != nil
+                    if let g = child.first("grace") {
+                        if isChord {
+                            warnings.insert("Acordes em apojaturas foram reduzidos a uma nota.")
+                        } else if var n = pitch(child) {
+                            n.tied = nil
+                            n.courtesy = nil
+                            graces[staff, default: Grace([], slash: g.attributes["slash"] == "yes")].notes.append(n)
+                        }
+                        continue
+                    }
                     if isChord, let c = chordTarget {
                         if let note = pitch(child), let last = score.parts[part].staves[c.staff][m].voices[c.voice].indices.last {
                             score.parts[part].staves[c.staff][m].voices[c.voice][last].add(note)
@@ -205,8 +216,11 @@ extension MusicXML {
                         events[0].dynamic = q.dynamic
                         events[0].text = q.text
                         events[0].expression = q.expression
+                        events[0].chord = q.chord
                         if let w = q.wedge { openWedges[w.number] = (w.crescendo, events[0].id) }
                     }
+                    if rest == nil, let g = graces.removeValue(forKey: staff) { events[0].grace = Grace(Array(g.notes.prefix(8)), slash: g.slash) }
+                    for l in child.all("lyric") { lyric(l, &events[0]) }
                     notations(child, &events[0], m)
                     score.parts[part].staves[lane.staff][m].voices[lane.voice] += events
                     filled[key] = start + events.reduce(0) { $0 + $1.ticks }
@@ -225,7 +239,7 @@ extension MusicXML {
                 }
             }
             for s in 0..<staves {
-                for v in 0..<2 where score.parts[part].staves[s][m].voices[v].allSatisfy({ $0.isRest && $0.dynamic == nil && $0.text == nil }) {
+                for v in 0..<2 where score.parts[part].staves[s][m].voices[v].allSatisfy({ $0.isRest && $0.dynamic == nil && $0.text == nil && $0.chord == nil }) {
                     score.parts[part].staves[s][m].voices[v] = []
                 }
             }
@@ -236,6 +250,38 @@ extension MusicXML {
             if isFirst { score.measures[m].ending = ending ?? score.measures[m].ending }
             if node.all("barline").contains(where: { $0.first("ending")?.attributes["type"] != "start" && $0.first("ending") != nil }) {
                 ending = nil
+            }
+        }
+
+        private mutating func lyric(_ n: Node, _ e: inout Event) {
+            let verse = (n.attributes["number"].flatMap(Int.init) ?? 1) - 1
+            guard (0..<Event.verses).contains(verse) else {
+                warnings.insert("Só \(Event.verses) estrofes são aceitas. As demais foram omitidas.")
+                return
+            }
+            // Várias sílabas na mesma nota vêm em vários <text>.
+            let text = n.all("text").map(\.text).joined(separator: " ")
+            if text.isEmpty {
+                if n.first("extend") != nil { e.setLyric("_", verse: verse) }
+            } else {
+                e.setLyric(["begin", "middle"].contains(n.all("syllabic").last?.text) ? text + "-" : text, verse: verse)
+            }
+        }
+
+        private func chord(_ n: Node) -> String? {
+            guard let kind = n.first("kind") else { return nil }
+            if kind.text == "none" { return kind.attributes["text"] ?? "N.C." }
+            func note(_ tag: String) -> Pitch? {
+                guard let g = n.first(tag), let l = g.text("\(tag)-step")?.first, Pitch.letters.contains(l) else { return nil }
+                let alter = g.text("\(tag)-alter").flatMap(Double.init) ?? 0
+                return Pitch(l, 4, alter: max(-2, min(2, Int(max(-9, min(9, alter)).rounded()))))
+            }
+            guard let root = note("root") else { return nil }
+            let suffix = kind.attributes["text"] ?? ChordName.kinds.first { $0.0 == kind.text }?.1[0] ?? ""
+            let text = ChordName.text(.init(root: root, kind: suffix, bass: note("bass")))
+            guard transpose.semitones != instrument.transposeSemitones else { return text }
+            return ChordName.map(text) {
+                $0.transposed(steps: transpose.steps - instrument.transposeSteps, semitones: transpose.semitones - instrument.transposeSemitones)
             }
         }
 

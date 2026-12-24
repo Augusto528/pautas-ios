@@ -14,9 +14,9 @@ final class InterfaceTests: XCTestCase {
 
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
 
-    private func start(_ orientation: UIDeviceOrientation, finger: Bool = false) {
+    private func start(_ orientation: UIDeviceOrientation, finger: Bool = false, dark: Bool = false) {
         XCUIDevice.shared.orientation = orientation
-        app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"]
+        app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"] + (dark ? ["-escuro"] : [])
         app.launch()
         XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 60))
         sleep(2)
@@ -42,6 +42,25 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Staccato"].waitForExistence(timeout: 5), "A área arrastada devia selecionar notas")
         app.buttons["Staccato"].firstMatch.tap()
         XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled)
+        app.buttons["Texto"].firstMatch.tap()
+        app.buttons["Letra…"].firstMatch.tap()
+        XCTAssert(app.navigationBars["Letra"].waitForExistence(timeout: 5))
+        app.textViews["Letra"].tap()
+        app.textViews["Letra"].typeText("can-ta mi-nha ter-ra")
+        shot("18-letra")
+        app.buttons["Aplicar"].tap()
+        sleep(1)
+        shot("19-letra-escrita")
+        // Avisa que sobraram sílabas ou volta direto à partitura.
+        if app.alerts.firstMatch.exists { app.alerts.buttons.firstMatch.tap() }
+        app.buttons["Desfazer"].firstMatch.tap()
+        app.buttons["Mais articulações e ornamentos"].firstMatch.tap()
+        app.buttons["Apojatura…"].firstMatch.tap()
+        XCTAssert(app.navigationBars["Apojatura"].waitForExistence(timeout: 5))
+        shot("20-apojatura")
+        app.buttons["Aplicar"].tap()
+        sleep(1)
+        shot("21-apojatura-escrita")
         app.buttons["Tocar"].firstMatch.tap()
         XCTAssert(app.buttons["Pausar"].waitForExistence(timeout: 20))
         sleep(2)
@@ -104,5 +123,16 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 20))
         sleep(1)
         shot("11-nova-aberta")
+        start(.portrait, dark: true)
+        app.buttons["Selecionar"].firstMatch.tap()
+        point(0.41, 0.38).tap()
+        shot("23-editor-escuro")
+        app.buttons["Compasso"].firstMatch.tap()
+        XCTAssert(app.buttons["Pronto"].waitForExistence(timeout: 5))
+        shot("24-compasso-escuro")
+        app.buttons["Pronto"].firstMatch.tap()
+        app.buttons["Biblioteca"].firstMatch.tap()
+        sleep(2)
+        shot("22-biblioteca-escura")
     }
 }

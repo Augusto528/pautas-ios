@@ -13,6 +13,9 @@ public enum ScoreSymbol: Hashable, Sendable {
     case tuplet(UUID)
     case text(UUID)
     case expression(UUID)
+    case chord(UUID)
+    case lyric(UUID, verse: Int)
+    case grace(UUID)
     case clef(part: Int, staff: Int, measure: Int, tick: Int)
     case key(measure: Int)
     case time(measure: Int)
@@ -42,6 +45,9 @@ extension Score {
             update(Set(ids)) { $0.duration.tuplet = nil }
         case .text(let id): update([id]) { $0.text = nil }
         case .expression(let id): update([id]) { $0.expression = nil }
+        case .chord(let id): update([id]) { $0.chord = nil }
+        case .lyric(let id, let verse): update([id]) { $0.setLyric(nil, verse: verse) }
+        case .grace(let id): update([id]) { $0.grace = nil }
         case .clef(let part, let staff, let measure, let tick):
             // A clave repetida no começo da linha foi escrita antes.
             let o = clefOrigin(part: part, staff: staff, measure: measure, tick: tick)

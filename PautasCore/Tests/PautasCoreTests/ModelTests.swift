@@ -57,8 +57,8 @@ extension Score {
 
     @Test func accidentalsFollowKeyAndMeasure() {
         let s = violin([[n("F", 5), n("F", 5, alter: 1), n("F", 5, alter: 1), n("F", 5)], [n("F", 5, alter: 1)]], key: 1)
-        #expect(s.bar(0).map { s.shownAccidentals(part: 0, staff: 0, measure: 0)[$0.id]![0] } == [0, 1, nil, 0])
-        #expect(s.shownAccidentals(part: 0, staff: 0, measure: 1)[s.bar(1)[0].id]! == [nil])
+        #expect(s.bar(0).map { s.shownAccidentals(part: 0, staff: 0, measure: 0).notes[$0.id]![0] } == [0, 1, nil, 0])
+        #expect(s.shownAccidentals(part: 0, staff: 0, measure: 1).notes[s.bar(1)[0].id]! == [nil])
         #expect(s.impliedAlter(part: 0, staff: 0, measure: 0, tick: q, step: Pitch("F", 5).step) == 0)
     }
 

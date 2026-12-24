@@ -2,16 +2,7 @@ import PautasCore
 import PencilKit
 import SwiftUI
 
-/// Entrada da área de treino, separada das partituras.
-struct TrainingButton: View {
-    @State private var showing = false
-
-    var body: some View {
-        Button("Treinar com minha letra", systemImage: "pencil.and.scribble") { showing = true }
-            .fullScreenCover(isPresented: $showing) { TrainingView() }
-    }
-}
-
+/// Área de treino, separada das partituras.
 struct TrainingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var practice: Practice?
@@ -34,6 +25,7 @@ struct TrainingView: View {
                 taught
                 sharing
             }
+            .onDesk()
             .navigationTitle("Treinar com minha letra")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
             .fullScreenCover(item: $practice, onDismiss: { Task { await hand.refit() } }) { PracticeView(only: $0.only) }

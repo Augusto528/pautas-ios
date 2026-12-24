@@ -325,7 +325,11 @@ final class Editor {
 
     // MARK: Ações sobre a seleção
 
-    var selectedEvents: [Event] { selection.compactMap { id in score.location(of: id).map { score[$0] } } }
+    /// Na ordem da partitura, para a primeira ser sempre a mesma.
+    var selectedEvents: [Event] {
+        let places: [Location] = selection.compactMap { score.location(of: $0) }
+        return places.sorted { ($0.part, $0.staff, $0.measure, $0.voice, $0.index) < ($1.part, $1.staff, $1.measure, $1.voice, $1.index) }.map { score[$0] }
+    }
 
     func setDuration(_ value: NoteValue) {
         insertDuration.value = value
@@ -391,10 +395,9 @@ final class Editor {
         if !made { message = "Selecione notas vizinhas que somem \(n) figuras iguais, no mesmo compasso." }
     }
 
-    func setText(_ text: String, expression: Bool) {
+    func setText(_ text: String, _ field: WritableKeyPath<Event, String?>) {
         guard let first = ordered.first else { return }
-        let value = text.isEmpty ? nil : text
-        edit { $0.update([first]) { if expression { $0.expression = value } else { $0.text = value } } }
+        edit { $0.update([first]) { $0[keyPath: field] = text.isEmpty ? nil : text } }
     }
 
     func move(steps: Int) {
