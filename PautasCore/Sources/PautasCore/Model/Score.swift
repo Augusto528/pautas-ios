@@ -144,6 +144,31 @@ public struct Tempo: Codable, Hashable, Sendable {
     public var quartersPerMinute: Double { bpm * Double(beat.ticks) / Double(ticksPerQuarter) }
 }
 
+/// Sinais que mudam o caminho da música, no começo ou no fim de um compasso.
+public enum Landmark: String, Codable, CaseIterable, Sendable {
+    // No começo do compasso.
+    case segno, coda
+    // No fim do compasso.
+    case toCoda, fine, dc, dcFine, dcCoda, ds, dsFine, dsCoda
+
+    public var name: String {
+        switch self {
+        case .segno: "Segno"
+        case .coda: "Coda"
+        case .toCoda: "Para a coda"
+        case .fine: "Fine"
+        case .dc: "D.C."
+        case .dcFine: "D.C. al Fine"
+        case .dcCoda: "D.C. al Coda"
+        case .ds: "D.S."
+        case .dsFine: "D.S. al Fine"
+        case .dsCoda: "D.S. al Coda"
+        }
+    }
+    public var atStart: Bool { self == .segno || self == .coda }
+    public static let jumps: [Landmark] = [.dc, .dcFine, .dcCoda, .ds, .dsFine, .dsCoda]
+}
+
 /// Atributos comuns a todas as pautas de um compasso.
 public struct MeasureInfo: Codable, Hashable, Sendable {
     public var time: TimeSignature?
@@ -157,10 +182,18 @@ public struct MeasureInfo: Codable, Hashable, Sendable {
     /// Casas de repetição (1, 2...).
     public var ending: [Int]?
     public var rehearsal: String?
+    public var landmarks: [Landmark]?
     /// Duração real quando difere da fórmula: anacruse ou compasso dividido.
     public var length: Int?
 
     public init() {}
+
+    /// Põe ou tira um sinal. Só cabe um salto por compasso.
+    public mutating func set(_ l: Landmark, _ on: Bool) {
+        var all = (landmarks ?? []).filter { $0 != l && !(on && Landmark.jumps.contains(l) && Landmark.jumps.contains($0)) }
+        if on { all.append(l) }
+        landmarks = all.isEmpty ? nil : Landmark.allCases.filter(all.contains)
+    }
 }
 
 public struct Part: Codable, Hashable, Identifiable, Sendable {

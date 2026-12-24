@@ -32,6 +32,7 @@ public enum MIDIFile {
         export(score, performance: Performance(score), metronome: metronome)
     }
 
+    /// Com `metronome` vão também as cifras, na penúltima faixa. O arquivo exportado leva só o que está nas pautas.
     public static func export(_ score: Score, performance: Performance, metronome: Bool) -> Data {
         func midiTick(_ t: Int) -> Int { t * division / ticksPerQuarter }
 
@@ -84,6 +85,9 @@ public enum MIDIFile {
             tracks.append(track.finished(at: end))
         }
         if metronome {
+            var chords = Track()
+            for n in performance.chords { chords.note(n.midi, 0, n.velocity, midiTick(n.start), midiTick(n.start + n.length)) }
+            tracks.append(chords.finished(at: end))
             var track = Track()
             for b in performance.beats {
                 let t = midiTick(b.tick)

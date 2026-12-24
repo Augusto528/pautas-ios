@@ -1289,6 +1289,20 @@ struct Engraver {
                 x += w + sp
                 top = min(top, y - 2.4 * sp)
             }
+            for l in info.landmarks ?? [] {
+                let symbol = ScoreSymbol.landmark(measure: m, l)
+                if l.atStart {
+                    pen.items.append(DrawItem(op: .glyph(l == .segno ? .segno : .coda, CGPoint(x: x, y: y), scale: 0.9), symbol: symbol))
+                    x += 3 * sp
+                } else {
+                    // Alinhado à barra em que a música salta. Dois no mesmo compasso ficam um sobre o outro.
+                    let above = CGFloat((info.landmarks ?? []).filter { !$0.atStart }.firstIndex(of: l)!)
+                    pen.items.append(
+                        DrawItem(op: .text(l.name, CGPoint(x: boxes[i].x1 - 0.2 * sp, y: y - 2.6 * above * sp), .bold, size: 2.2 * sp, .right), symbol: symbol))
+                    top = min(top, y - (2.6 * above + 2.2) * sp)
+                }
+                top = min(top, y - (l.atStart ? 3 : 0) * sp)
+            }
             if let t = info.tempo {
                 if let text = t.text, !text.isEmpty {
                     pen.items.append(DrawItem(op: .text(text, CGPoint(x: x, y: y), .bold, size: 2.4 * sp, .left)))

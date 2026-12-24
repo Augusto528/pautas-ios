@@ -49,6 +49,19 @@ final class Handwriting {
         save()
     }
 
+    /// Junta as amostras de um arquivo exportado, do iPad ou do Android. Devolve quantas eram novas.
+    func importSamples(_ data: Data) throws -> Int {
+        guard let file = try? JSONDecoder().decode(InkSampleFile.self, from: data), file.formato == "pautas-amostras", file.versao == 1 else {
+            throw ImportError.invalid("Este arquivo não tem amostras exportadas pelo Pautas.")
+        }
+        var new: [InkSample] = []
+        for s in file.amostras where !samples.contains(s) && !new.contains(s) && !s.tracos.isEmpty { new.append(s) }
+        samples += new
+        new.forEach { current.learn($0) }
+        save()
+        return new.count
+    }
+
     func removeLast() {
         guard !samples.isEmpty else { return }
         samples.removeLast()

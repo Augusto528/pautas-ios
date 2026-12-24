@@ -34,7 +34,7 @@ struct LibraryView: View {
 extension Editor: Identifiable {}
 
 enum Importer {
-    static let types: [UTType] = [.init(filenameExtension: "pautas"), .init(filenameExtension: "musicxml"), .init(filenameExtension: "mxl"), .xml, .midi].compactMap { $0 }
+    static let types: [UTType] = [.init(filenameExtension: "pautas"), .init(filenameExtension: "musicxml"), .init(filenameExtension: "mxl"), .xml, .midi, .zip].compactMap { $0 }
 
     /// Traz um arquivo externo para a biblioteca, sem alterar o original.
     static func importFile(_ url: URL, into folder: URL, store: ProjectStore) throws -> (url: URL, warnings: [String]) {
@@ -47,7 +47,7 @@ enum Importer {
         switch url.pathExtension.lowercased() {
         case ProjectStore.fileExtension: imported = Imported(score: try store.load(url), warnings: [])
         case "mid", "midi": imported = try MIDIFile.importScore(Data(contentsOf: url), title: title)
-        case "mxl": imported = try MusicXML.importScore(CompressedMusicXML.extract(Data(contentsOf: url)), fallbackTitle: title)
+        case "mxl": imported = try MusicXML.importScore(Zip.score(Data(contentsOf: url)), fallbackTitle: title)
         default: imported = try MusicXML.importScore(Data(contentsOf: url), fallbackTitle: title)
         }
         try imported.score.validate()
@@ -64,6 +64,7 @@ private struct FolderView: View {
     @State private var entries: [ProjectStore.Entry] = []
     @State private var creating = false
     @State private var importing = false
+    @State private var leaving: ExportItem?
     @State private var training = false
     @State private var namingFolder = false
     @State private var renaming: ProjectStore.Entry?
@@ -104,6 +105,16 @@ private struct FolderView: View {
                 }
                 .tint(isRoot ? .white : nil)
                 Button("Importar", systemImage: "square.and.arrow.down") { importing = true }.tint(isRoot ? .white : nil)
+                if isRoot, !entries.isEmpty {
+                    Button("Levar todas para outro aparelho", systemImage: "square.and.arrow.up.on.square") {
+                        attempt {
+                            let url = URL.temporaryDirectory.appending(path: "pautas-biblioteca.zip")
+                            try store.exportAll().write(to: url)
+                            leaving = ExportItem(urls: [url])
+                        }
+                    }
+                    .tint(.white)
+                }
             }
         }
     }
@@ -136,13 +147,16 @@ private struct FolderView: View {
                 attempt { open(try store.create(score, in: folder)) }
             }
         }
+        .sheet(item: $leaving) { ShareSheet(items: $0.urls) }
         .fullScreenCover(isPresented: $training) { TrainingView() }
         .sheet(item: $moving) { entry in
             FolderPicker(store: store) { target in attempt { try store.move(entry.url, to: target) } }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: Importer.types) { result in
             attempt {
-                let r = try Importer.importFile(result.get(), into: folder, store: store)
+                let url = try result.get()
+                if url.pathExtension.lowercased() == "zip" { return try unpack(url) }
+                let r = try Importer.importFile(url, into: folder, store: store)
                 if r.warnings.isEmpty { open(r.url) } else { notice = ("Importada com ressalvas", r.warnings.joined(separator: "\n")) }
             }
         }
@@ -188,6 +202,17 @@ private struct FolderView: View {
         if !entry.isFolder { Button("Duplicar", systemImage: "plus.square.on.square") { attempt { _ = try store.duplicate(entry.url) } } }
         Button("Mover", systemImage: "folder") { moving = entry }
         Button("Apagar", systemImage: "trash", role: .destructive) { deleting = entry }
+    }
+
+    /// Biblioteca trazida de outro aparelho.
+    private func unpack(_ url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let r = try store.importAll(Data(contentsOf: url), into: folder)
+        var lines = [r.added == 1 ? "1 partitura acrescentada." : "\(r.added) partituras acrescentadas."]
+        if r.repeated > 0 { lines.append(r.repeated == 1 ? "1 já estava aqui, igual." : "\(r.repeated) já estavam aqui, iguais.") }
+        if !r.failed.isEmpty { lines.append("Não foi possível ler: " + r.failed.joined(separator: ", ") + ".") }
+        notice = ("Importação concluída", lines.joined(separator: "\n"))
     }
 
     private func reload() { entries = (try? store.entries(in: folder)) ?? [] }

@@ -14,7 +14,7 @@ struct EditorView: View {
     @State private var text = ""
 
     enum SheetKind: String, Identifiable {
-        case parts, measure, info, versions, handwriting, clef, lyrics, grace
+        case parts, measure, info, versions, handwriting, clef, lyrics, grace, correction, transpose
         var id: String { rawValue }
     }
     enum TextKind: String, Identifiable {
@@ -39,7 +39,7 @@ struct EditorView: View {
             CanvasHost(editor: editor, fingerDraws: fingerDraws, delay: delay)
                 .ignoresSafeArea()
                 .overlay(alignment: .leading) { ToolRail(editor: editor).padding(.leading, 12) }
-                .overlay(alignment: .top) { InkHelp(editor: editor).padding(.top, 10) }
+                .overlay(alignment: .top) { InkHelp(editor: editor) { sheet = .correction }.padding(.top, 10) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     NotationBar(editor: editor) { kind in
                         text = kind == .chord ? editor.chord : kind.field.flatMap { editor.selectedEvents.first?[keyPath: $0] } ?? ""
@@ -59,6 +59,8 @@ struct EditorView: View {
             case .lyrics: LyricsView(editor: editor)
             case .grace: if let e = editor.selectedEvents.first(where: { !$0.isRest }) { GraceView(editor: editor, event: e) }
             case .info: InfoView(editor: editor)
+            case .correction: if let c = editor.correction { CorrectionView(editor: editor, ink: c) }
+            case .transpose: TransposeView(editor: editor)
             case .versions: VersionsView(editor: editor)
             case .handwriting: HandwritingView(fingerDraws: $fingerDraws, delay: $delay)
             }
@@ -110,8 +112,7 @@ struct EditorView: View {
             }
             Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }
             Button("Compasso", systemImage: "ruler") { sheet = .measure }
-            Menu("Mais", systemImage: "ellipsis.circle") {
-                Section("Exportar") {
+            Menu("Compartilhar", systemImage: "square.and.arrow.up") {
                     Button("PDF", systemImage: "doc.richtext") { exportPDF([editor.visibleParts]) }
                     if editor.score.parts.count > 1 {
                         Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.indices.map { [$0] }) }
@@ -119,8 +120,10 @@ struct EditorView: View {
                     Button("MusicXML", systemImage: "music.note.list") { exportData(MusicXML.export(editor.score), "musicxml") }
                     Button("MIDI", systemImage: "pianokeys") { exportData(MIDIFile.export(editor.score), "mid") }
                     Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
-                }
+            }
+            Menu("Mais", systemImage: "ellipsis.circle") {
                 Section {
+                    Button("Transpor partitura", systemImage: "arrow.up.arrow.down") { sheet = .transpose }
                     Button("Título e página", systemImage: "doc.text") { sheet = .info }
                     Button("Salvar versão", systemImage: "clock.badge.checkmark") {
                         text = ""
@@ -185,11 +188,12 @@ struct EditorView: View {
     private func exportAudio() {
         let score = editor.score
         let url = file(score.title, "wav")
+        let chords = editor.player.playsChords
         editor.player.stop()
         exporting = true
         Task {
             do {
-                try await Task.detached { try AudioExport.wav(score, to: url) }.value
+                try await Task.detached { try AudioExport.wav(score, to: url, chords: chords) }.value
                 export = ExportItem(urls: [url])
             } catch { editor.message = "Não foi possível gerar o áudio: \(error.localizedDescription)" }
             exporting = false
@@ -234,6 +238,10 @@ private struct PlayControls: View {
             .tint(Color("Palco"))
         Menu("Reprodução", systemImage: "metronome") {
             Button("Tocar do cursor", systemImage: "play.square", action: editor.playFromCursor)
+            if !editor.selection.isEmpty { Button("Tocar a seleção", systemImage: "selection.pin.in.out", action: editor.playSelection) }
+            Toggle("Repetir a seleção", isOn: .init(get: { player.loops }, set: { player.loops = $0 }))
+            Toggle("Contagem antes de tocar", isOn: .init(get: { player.countsIn }, set: { player.countsIn = $0 }))
+            Toggle("Tocar cifras", isOn: .init(get: { player.playsChords }, set: { player.playsChords = $0 }))
             Toggle("Metrônomo", isOn: .init(get: { player.metronome }, set: { player.metronome = $0 }))
             Picker("Velocidade", selection: .init(get: { player.rate }, set: { player.rate = $0 })) {
                 ForEach([0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5], id: \.self) { Text($0, format: .percent).tag($0) }
@@ -279,26 +287,31 @@ private struct ToolRail: View {
     }
 }
 
-/// Aparece quando algum traço não foi entendido.
+/// Aparece quando algum traço não foi entendido ou logo depois de uma leitura, que pode ter saído errada.
 private struct InkHelp: View {
     let editor: Editor
+    let correct: () -> Void
 
     var body: some View {
-        if let page = editor.pendingInk.keys.min() {
+        if !editor.pendingInk.isEmpty {
             HStack(spacing: 14) {
                 Text("Não reconheci este traço").font(.callout)
                     #if DEBUG
                         .accessibilityValue("espaço \(editor.layout.space) \(editor.pendingInk.values.joined().map(\.points))")
                     #endif
-                Menu("O que é?") {
-                    ForEach(InkSymbol.teachable, id: \.self) { s in Button(s.name) { editor.teach(s, page: page) } }
-                }
+                Button("O que é?", action: correct)
                 .buttonStyle(.borderedProminent)
                 Button("Descartar", action: editor.discardInk)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .floatingBar()
+        } else if editor.lastInk != nil, editor.tool == .pen {
+            Button("Reconheci errado?", systemImage: "arrow.uturn.backward.circle", action: correct)
+                .font(.callout)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .floatingBar()
         }
     }
 }

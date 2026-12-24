@@ -10,13 +10,27 @@ final class Player {
     private(set) var tick = 0
     var rate: Double = 1 { didSet { sequencer?.rate = Float(rate) } }
     var metronome = false { didSet { click?.volume = metronome ? 1 : 0 } }
+    var countsIn = UserDefaults.standard.bool(forKey: "contagem") { didSet { UserDefaults.standard.set(countsIn, forKey: "contagem") } }
+    /// Repete o trecho selecionado até parar.
+    var loops = false
+    var playsChords = UserDefaults.standard.object(forKey: "tocarCifras") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(playsChords, forKey: "tocarCifras")
+            piano?.volume = playsChords ? 0.6 : 0
+        }
+    }
     private(set) var error: String?
 
     private(set) var performance: Performance?
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var samplers: [AVAudioUnitSampler] = []
     @ObservationIgnored private var click: AVAudioUnitSampler?
+    /// Toca as cifras.
+    @ObservationIgnored private var piano: AVAudioUnitSampler?
     @ObservationIgnored private var sequencer: AVAudioSequencer?
+    /// O que está tocando: o trecho e quanto dura a contagem antes dele.
+    @ObservationIgnored private var excerpt = (start: 0, end: 0, lead: 0, partial: false)
+    @ObservationIgnored private var score: Score?
     @ObservationIgnored private var loaded: [String] = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -37,13 +51,14 @@ final class Player {
         }
     }
 
-    /// Toca a partir de um instante da execução.
-    func play(_ score: Score, from start: Int = 0) {
+    /// Toca a partir de um instante da execução, até o fim ou até `end`.
+    func play(_ score: Score, from start: Int = 0, to end: Int? = nil, countIn: Bool? = nil) {
         stop()
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback)
             try AVAudioSession.sharedInstance().setActive(true)
             let performance = Performance(score)
+            let (cut, lead) = performance.excerpt(from: start, to: end, countIn: countIn ?? countsIn ? score : nil)
             let ids = score.parts.map(\.instrumentID)
             if ids != loaded || engine == nil {
                 reset()
@@ -51,23 +66,27 @@ final class Player {
                 engine = rack.engine
                 samplers = rack.samplers
                 click = rack.click
+                piano = rack.piano
                 loaded = ids
             }
-            guard let engine, let click else { return }
+            guard let engine, let click, let piano else { return }
             updateMix(score)
-            click.volume = metronome ? 1 : 0
+            click.volume = metronome || lead > 0 ? 1 : 0
+            piano.volume = playsChords ? 0.6 : 0
             if !engine.isRunning { try engine.start() }
             let sequencer = AVAudioSequencer(audioEngine: engine)
-            try sequencer.load(from: MIDIFile.export(score, performance: performance, metronome: true), options: [])
+            try sequencer.load(from: MIDIFile.export(score, performance: cut, metronome: true), options: [])
             // A faixa de andamento pode ou não aparecer na lista, então as partes são contadas do fim.
-            let units = samplers + [click]
+            let units = samplers + [piano, click]
             for (track, unit) in zip(sequencer.tracks.suffix(units.count), units) { track.destinationAudioUnit = unit }
             sequencer.rate = Float(rate)
-            sequencer.currentPositionInBeats = Double(start) / Double(ticksPerQuarter)
+            sequencer.currentPositionInBeats = 0
             sequencer.prepareToPlay()
             try sequencer.start()
             self.sequencer = sequencer
             self.performance = performance
+            self.score = score
+            excerpt = (start, end ?? performance.totalTicks, lead, end != nil)
             tick = start
             isPlaying = true
             error = nil
@@ -84,11 +103,14 @@ final class Player {
         timer?.invalidate()
         timer = nil
         // O relógio da tela pode estar atrasado; a pausa vale onde a música está.
-        if let sequencer { tick = Int(sequencer.currentPositionInBeats * Double(ticksPerQuarter)) }
+        if let now { tick = max(excerpt.start, now) }
         sequencer?.stop()
         sequencer = nil
         isPlaying = false
     }
+
+    /// Instante da execução. Durante a contagem é anterior ao começo do trecho.
+    private var now: Int? { sequencer.map { Int($0.currentPositionInBeats * Double(ticksPerQuarter)) - excerpt.lead + excerpt.start } }
 
     func rewind() {
         stop()
@@ -101,14 +123,21 @@ final class Player {
         engine = nil
         samplers = []
         click = nil
+        piano = nil
         loaded = []
     }
 
     private func update() {
-        guard let sequencer, let performance else { return }
-        tick = Int(sequencer.currentPositionInBeats * Double(ticksPerQuarter))
+        guard let now, let score else { return }
+        tick = max(excerpt.start, now)
+        // Passada a contagem, o clique só continua se o metrônomo estiver ligado.
+        if !metronome, now > excerpt.start - ticksPerQuarter / 8 { click?.volume = 0 }
+        let e = excerpt
+        if e.partial, loops, now >= e.end { return play(score, from: e.start, to: e.end, countIn: false) }
         // Uma semínima a mais deixa a última nota soar.
-        if tick >= performance.totalTicks + ticksPerQuarter { rewind() }
+        guard now >= e.end + ticksPerQuarter else { return }
+        rewind()
+        if e.partial { tick = e.start }
     }
 
     /// Aplica volume, mudo e solo, também durante a reprodução.
@@ -132,6 +161,7 @@ struct SoundRack {
     let engine = AVAudioEngine()
     var samplers: [AVAudioUnitSampler] = []
     var click: AVAudioUnitSampler?
+    let piano = AVAudioUnitSampler()
 
     init(instruments: [Instrument], click wantsClick: Bool) throws {
         guard let bank = Bundle.main.url(forResource: "GeneralUser-GS", withExtension: "sf2") else { throw CocoaError(.fileNoSuchFile) }
@@ -154,6 +184,9 @@ struct SoundRack {
             try s.loadSoundBankInstrument(at: bank, program: i.isPercussion ? 0 : UInt8(i.program), bankMSB: i.isPercussion ? drums : melodic, bankLSB: 0)
             samplers.append(s)
         }
+        engine.attach(piano)
+        engine.connect(piano, to: mixer, format: nil)
+        try piano.loadSoundBankInstrument(at: bank, program: 0, bankMSB: UInt8(kAUSampler_DefaultMelodicBankMSB), bankLSB: 0)
         if wantsClick {
             let s = AVAudioUnitSampler()
             engine.attach(s)
@@ -166,7 +199,7 @@ struct SoundRack {
 
 enum AudioExport {
     /// Renderiza mais rápido que o tempo real em um WAV de 16 bits e 44,1 kHz.
-    static func wav(_ score: Score, to url: URL) throws {
+    static func wav(_ score: Score, to url: URL, chords: Bool = true) throws {
         let performance = Performance(score)
         let rack = try SoundRack(instruments: score.parts.map(\.instrument), click: false)
         let engine = rack.engine
@@ -179,6 +212,7 @@ enum AudioExport {
             s.volume = part.muted || (soloing && !part.solo) ? 0 : Float(part.volume)
             s.pan = Float(part.pan)
         }
+        rack.piano.volume = 0.6
         try engine.start()
         defer { engine.stop() }
 
@@ -186,6 +220,7 @@ enum AudioExport {
             var frame: Int
             var on: Bool
             var note: Performance.PlayedNote
+            var sampler: AVAudioUnitSampler
         }
         // Percorre o mapa de andamento uma vez só, em ordem.
         func frame(_ tick: Int) -> Int { Int(performance.seconds(at: tick) * rate) }
@@ -196,8 +231,9 @@ enum AudioExport {
             cache[tick] = f
             return f
         }
-        let commands = performance.notes.flatMap { n in
-            [Command(frame: cached(n.start), on: true, note: n), Command(frame: max(cached(n.start) + 1, cached(n.start + n.length)), on: false, note: n)]
+        let notes = performance.notes.map { ($0, rack.samplers[$0.part]) } + (chords ? performance.chords.map { ($0, rack.piano) } : [])
+        let commands = notes.flatMap { n, s in
+            [Command(frame: cached(n.start), on: true, note: n, sampler: s), Command(frame: max(cached(n.start) + 1, cached(n.start + n.length)), on: false, note: n, sampler: s)]
         }
         .sorted { ($0.frame, $0.on ? 1 : 0) < ($1.frame, $1.on ? 1 : 0) }
 
@@ -211,7 +247,7 @@ enum AudioExport {
             try Task.checkCancellation()
             while next < commands.count, commands[next].frame <= now {
                 let c = commands[next]
-                let s = rack.samplers[c.note.part]
+                let s = c.sampler
                 if c.on { s.startNote(UInt8(c.note.midi), withVelocity: UInt8(c.note.velocity), onChannel: 0) } else { s.stopNote(UInt8(c.note.midi), onChannel: 0) }
                 next += 1
             }

@@ -146,6 +146,17 @@ struct MeasureView: View {
                         Text("Nenhuma").tag([Int]?.none)
                         ForEach(1...4, id: \.self) { Text("\($0)ª").tag([Int]?.some([$0])) }
                     }
+                    ForEach([Landmark.segno, .coda, .toCoda, .fine], id: \.self) { l in
+                        Toggle(l.atStart ? "\(l.name) no começo" : "\(l.name) no fim", isOn: .init(get: { info.landmarks?.contains(l) == true }, set: { on in editor.edit { $0.measures[m].set(l, on) } }))
+                    }
+                    Picker("Salto no fim", selection: .init(get: { info.landmarks?.first(where: Landmark.jumps.contains) }, set: { l in
+                        editor.edit { s in
+                            if let l { s.measures[m].set(l, true) } else { Landmark.jumps.forEach { s.measures[m].set($0, false) } }
+                        }
+                    })) {
+                        Text("Nenhum").tag(Landmark?.none)
+                        ForEach(Landmark.jumps, id: \.self) { Text($0.name).tag(Landmark?.some($0)) }
+                    }
                     TextField("Letra de ensaio", text: $rehearsal)
                         .onSubmit { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
                 }
@@ -274,10 +285,10 @@ struct HandwritingView: View {
                 } header: {
                     Text("Minha letra")
                 } footer: {
-                    Text("Quando um traço não for reconhecido, diga o que ele é e o Pautas aprende. Para ensinar tudo de uma vez, use \"Treinar com minha letra\" na biblioteca.")
+                    Text("Quando a leitura sair errada, toque em \"Reconheci errado?\", diga o que era e o Pautas aprende. Para ensinar tudo de uma vez, use \"Treinar com minha letra\" na biblioteca.")
                 }
                 Section("Créditos") {
-                    Text("Fonte musical Bravura, da Steinberg (SIL Open Font License). Sons: GeneralUser GS, de S. Christian Collins. Rede de reconhecimento treinada com o conjunto HOMUS, de J. Calvo-Zaragoza e J. Oncina.")
+                    Text("Fonte musical Bravura, da Steinberg (SIL Open Font License). Sons: GeneralUser GS, de S. Christian Collins. Rede de reconhecimento treinada com o conjunto HOMUS, de J. Calvo-Zaragoza e J. Oncina, e com letras do NIST Special Database 19.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

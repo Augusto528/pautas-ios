@@ -62,8 +62,8 @@ public struct ProjectStore: Sendable {
         try JSONEncoder().encode(score).write(to: url, options: .atomic)
     }
 
-    public func create(_ score: Score, in folder: URL) throws -> URL {
-        let url = freeURL(score.title, in: folder, isFolder: false)
+    public func create(_ score: Score, in folder: URL, name: String? = nil) throws -> URL {
+        let url = freeURL(name ?? score.title, in: folder, isFolder: false)
         try save(score, to: url)
         return url
     }
@@ -91,6 +91,56 @@ public struct ProjectStore: Sendable {
         guard !(folder.standardizedFileURL.path + "/").hasPrefix(url.standardizedFileURL.path + "/") else { return }
         let name = isFolder ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
         try FileManager.default.moveItem(at: url, to: freeURL(name, in: folder, isFolder: isFolder))
+    }
+
+    // MARK: Levar para outro aparelho
+
+    /// Um ZIP com `pasta/título.musicxml` para cada partitura, que o iPad e o Android leem.
+    public func exportAll() throws -> Data {
+        let base = root.standardizedFileURL.path + "/"
+        var files: [(name: String, data: Data)] = []
+        for folder in folders() {
+            for e in try entries(in: folder) where !e.isFolder {
+                let path = e.url.standardizedFileURL.deletingPathExtension().path
+                files.append(((path.hasPrefix(base) ? String(path.dropFirst(base.count)) : e.name) + ".musicxml", MusicXML.export(try load(e.url))))
+            }
+        }
+        return Zip.archive(files)
+    }
+
+    public struct Arrival: Equatable, Sendable {
+        public var added = 0
+        /// Já estavam aqui, iguais.
+        public var repeated = 0
+        public var failed: [String] = []
+    }
+
+    /// Acrescenta as partituras de um ZIP. Nenhuma das que já existem é alterada.
+    public func importAll(_ data: Data, into folder: URL) throws -> Arrival {
+        var out = Arrival()
+        for f in try Zip.files(data) {
+            let path = f.name.split(separator: "/").map(String.init)
+            guard let file = path.last, !f.name.hasSuffix("/"), !path.contains(where: { $0.hasPrefix(".") || $0 == "__MACOSX" }),
+                let dot = file.lastIndex(of: "."), ["musicxml", "xml", "mxl"].contains(file[dot...].dropFirst().lowercased())
+            else { continue }
+            let name = String(file[..<dot])
+            do {
+                var xml = try f.data()
+                if file.lowercased().hasSuffix(".mxl") { xml = try Zip.score(xml) }
+                let target = path.dropLast().reduce(folder) { $0.appendingPathComponent(Self.clean($1), isDirectory: true) }
+                let twin = target.appendingPathComponent(Self.clean(name)).appendingPathExtension(Self.fileExtension)
+                if let old = try? load(twin), MusicXML.export(old) == xml {
+                    out.repeated += 1
+                    continue
+                }
+                let score = try MusicXML.importScore(xml, fallbackTitle: name).score
+                try score.validate()
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                _ = try create(score, in: target, name: name)
+                out.added += 1
+            } catch { out.failed.append(name) }
+        }
+        return out
     }
 
     // MARK: Versões

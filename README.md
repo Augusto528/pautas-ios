@@ -29,12 +29,17 @@ As partituras ficam no app Arquivos, em **No Meu iPad > Pautas**. Faça uma cóp
 - **Borracha:** na barra lateral, ou com o toque duplo ou aperto do Apple Pencil. Apaga só o que você toca: nota, clave, barra, acidente, ponto, ligadura, dinâmica e os demais sinais. Rabiscar com a caneta sobre o sinal também apaga. A clave e a fórmula do começo voltam ao padrão do instrumento e a 4/4, porque a partitura precisa delas.
 - **Claves, armaduras e fórmulas no meio da partitura:** escreva a clave em qualquer lugar do compasso, até entre duas notas. Tocar numa clave abre a alteração: tipo, linha da nota de referência, oitava e posição no compasso, ou remover. Tocar na armadura ou na fórmula abre as opções daquele compasso. As notas já escritas mantêm o som.
 - **Letra:** selecione a primeira nota e use *Texto > Letra*. Separe as sílabas com hífen (`ca-mi-nho`) e use `_` para prolongar. Cabem quatro estrofes.
+- **Corrigir a leitura:** logo depois de escrever, toque em *Reconheci errado?*, marque os traços e diga o que eram. A nota certa entra no lugar e o traço vira exemplo da sua letra. Para traços em laranja, que o app não entendeu, o botão é *O que é?*.
 - **Cifras:** escreva acima da pauta, com letras maiúsculas: `C`, `F#`, `Bb`, `Am7`, `C7M`, `B°`, `G/B`. A cifra vai para a nota logo abaixo ou, em compasso vazio, para o tempo mais próximo. O resto da cifra pode vir depois, ao lado: `Am` e então `7`. Escrever por cima troca, e rabiscar apaga. Para tipos mais longos, como `F#m7(b5)`, selecione a nota e use *Texto > Cifra*.
 - **Mais compassos:** o botão **+** depois da última barra acrescenta 4 compassos. Segure para escolher 1, 4, 8 ou 16.
 - **Apojaturas:** *Apojatura* fica no menu ao lado das articulações.
 - **Sons reais:** em *Partes visíveis*, quando há instrumento transpositor. O PDF das partes sai sempre como o músico lê.
 - **Compasso:** o botão da régua muda fórmula, armadura, clave, andamento, barras, repetições e casas do compasso do cursor.
-- **Tocar:** botões no alto. No menu do metrônomo ficam a velocidade e a opção de tocar a partir do cursor.
+- **Transpor:** *Mais > Transpor partitura* muda notas, armaduras e cifras de todas as partes, até uma oitava para cima ou para baixo.
+- **Repetições e finais:** no botão da régua ficam repetição, casas, segno, coda, *Fine*, D.C. e D.S. Depois de um D.C. ou D.S. não se repete mais nada e vale a última casa.
+- **Tocar:** botões no alto. No menu do metrônomo ficam a velocidade, a contagem antes de tocar, as cifras (tocadas ao piano), tocar a partir do cursor e tocar ou repetir só o que está selecionado.
+- **Compartilhar:** o botão de compartilhar gera PDF, MusicXML, MIDI ou WAV e abre a folha do iPad, com WhatsApp, e-mail e os outros apps instalados. O MIDI não leva as cifras.
+- **Entre iPad e Android:** na biblioteca, *Levar todas para outro aparelho* gera `pautas-biblioteca.zip`. No outro aparelho, use *Importar*. Nada do que já existe é alterado, e o que já está igual não se repete. Uma partitura só vai por MusicXML. A sua letra vai por *Treinar com minha letra > Exportar amostras* e *Importar amostras*. Não há sincronização automática.
 - **Teclado:** ⌘Z, ⇧⌘Z, ⌘C, ⌘X, ⌘V, ⌘A, espaço, setas e apagar.
 
 Um compasso com fundo vermelho tem música demais, e com fundo laranja tem música de menos.

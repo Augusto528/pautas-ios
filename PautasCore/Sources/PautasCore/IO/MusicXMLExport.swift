@@ -125,6 +125,7 @@ public enum MusicXML {
                 x.close("attributes")
             }
             if p == 0 {
+                for l in info.landmarks ?? [] where l.atStart { landmark(&x, l) }
                 if let r = info.rehearsal { direction(&x, "above", staff: 1) { $0.leaf("rehearsal", r) } }
                 if let t = info.tempo {
                     x.open("direction", ["placement": "above"])
@@ -301,6 +302,7 @@ public enum MusicXML {
                 }
             }
 
+            if p == 0 { for l in info.landmarks ?? [] where !l.atStart { landmark(&x, l) } }
             let endsEnding = info.ending != nil && (m == score.measures.count - 1 || score.measures[m + 1].ending != info.ending)
             if info.barline != nil || info.repeatEnd != nil || endsEnding {
                 x.open("barline", ["location": "right"])
@@ -382,6 +384,24 @@ public enum MusicXML {
         body(&x)
         x.close("direction-type")
         x.leaf("staff", "\(staff)")
+        x.close("direction")
+    }
+
+    private static func landmark(_ x: inout Writer, _ l: Landmark) {
+        x.open("direction", ["placement": "above"])
+        x.open("direction-type")
+        if l.atStart { x.empty(l.rawValue, [:]) } else { x.leaf("words", l == .toCoda ? "To Coda" : l.name) }
+        x.close("direction-type")
+        let sound: [String: String] =
+            switch l {
+            case .segno: ["segno": "segno"]
+            case .coda: ["coda": "coda"]
+            case .toCoda: ["tocoda": "coda"]
+            case .fine: ["fine": "yes"]
+            case .dc, .dcFine, .dcCoda: ["dacapo": "yes"]
+            case .ds, .dsFine, .dsCoda: ["dalsegno": "segno"]
+            }
+        x.empty("sound", sound)
         x.close("direction")
     }
 

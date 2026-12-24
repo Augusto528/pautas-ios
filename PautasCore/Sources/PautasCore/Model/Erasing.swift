@@ -22,6 +22,7 @@ public enum ScoreSymbol: Hashable, Sendable {
     /// Barra no fim do compasso.
     case barline(measure: Int)
     case repeatStart(measure: Int)
+    case landmark(measure: Int, Landmark)
 }
 
 extension Score {
@@ -65,6 +66,7 @@ extension Score {
             setTime(m == 0 ? TimeSignature(4, 4) : time(at: m - 1), at: m)
             if m > 0 { measures[m].time = nil }
         case .repeatStart(let m): measures[m].repeatStart = nil
+        case .landmark(let m, let l): measures[m].set(l, false)
         case .barline(let m):
             if measures[m].repeatEnd != nil {
                 measures[m].repeatEnd = nil
@@ -83,7 +85,7 @@ extension Score {
             measures[m].length = nil
             return
         }
-        let plain = measures[next].time == nil && measures[next].key == nil && measures[next].repeatStart != true
+        let plain = measures[next].time == nil && measures[next].key == nil && measures[next].repeatStart != true && measures[next].landmarks == nil
         let empty = parts.allSatisfy { $0.staves.allSatisfy { $0[next].voices.allSatisfy(\.isEmpty) && $0[next].chords == nil } }
         guard let left = measures[m].length else {
             if next == measures.count - 1, empty, plain { deleteMeasures(next...next) }
