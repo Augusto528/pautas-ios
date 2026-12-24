@@ -14,9 +14,9 @@ final class InterfaceTests: XCTestCase {
 
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
 
-    private func start(_ orientation: UIDeviceOrientation, finger: Bool = false) {
+    private func start(_ orientation: UIDeviceOrientation, finger: Bool = false, dark: Bool = false) {
         XCUIDevice.shared.orientation = orientation
-        app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"]
+        app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"] + (dark ? ["-escuro"] : [])
         app.launch()
         XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 60))
         sleep(2)
@@ -123,10 +123,14 @@ final class InterfaceTests: XCTestCase {
         XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 20))
         sleep(1)
         shot("11-nova-aberta")
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        start(.portrait)
+        start(.portrait, dark: true)
+        app.buttons["Selecionar"].firstMatch.tap()
+        point(0.41, 0.38).tap()
         shot("23-editor-escuro")
+        app.buttons["Compasso"].firstMatch.tap()
+        XCTAssert(app.buttons["Pronto"].waitForExistence(timeout: 5))
+        shot("24-compasso-escuro")
+        app.buttons["Pronto"].firstMatch.tap()
         app.buttons["Biblioteca"].firstMatch.tap()
         sleep(2)
         shot("22-biblioteca-escura")
