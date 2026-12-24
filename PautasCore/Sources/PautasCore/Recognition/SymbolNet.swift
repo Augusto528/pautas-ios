@@ -21,7 +21,10 @@ struct SymbolNet: Sendable {
     ]
     static let symbols: [InkSymbol?] = classes.map { mapping[$0] }
 
-    static let shared = SymbolNet()
+    static let shared = SymbolNet("symbols", outputs: classes.count)
+    /// Letras, algarismos e sinais de cifra (NIST SD19, domínio público, e HOMUS), na ordem de `chordClasses`. Treinada em pautas-android.
+    static let chords = SymbolNet("chords", outputs: chordClasses.count + 1)
+    static let chordClasses = Array("ABCDEFG#bmM012345679/+")
 
     private static let size = 32
     struct Layer: Codable, Sendable {
@@ -31,9 +34,9 @@ struct SymbolNet: Sendable {
     private let convolutions: [Layer]
     private var dense: [Layer]
 
-    private init() {
+    private init(_ file: String, outputs: Int) {
         // O arquivo vai dentro do app; faltar é erro de montagem, não de uso.
-        let data = [UInt8](try! Data(contentsOf: Bundle.module.url(forResource: "symbols", withExtension: "bin")!))
+        let data = [UInt8](try! Data(contentsOf: Bundle.module.url(forResource: file, withExtension: "bin")!))
         var at = 0
         func float() -> Float {
             defer { at += 4 }
@@ -46,7 +49,7 @@ struct SymbolNet: Sendable {
             return Layer(weights: weights, bias: (0..<outputs).map { _ in float() })
         }
         convolutions = [layer(9 * 3, 16), layer(9 * 16, 32), layer(9 * 32, 48)]
-        dense = [layer(4 * 4 * 48 + 3, 96), layer(96, SymbolNet.classes.count)]
+        dense = [layer(4 * 4 * 48 + 3, 96), layer(96, outputs)]
     }
 
     /// Probabilidade de cada classe para um grupo de traços, em espaços de pauta.

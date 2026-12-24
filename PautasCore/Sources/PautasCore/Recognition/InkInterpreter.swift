@@ -455,6 +455,8 @@ private struct StaffJob {
     private struct WrittenChord {
         var x: CGFloat
         var text: String
+        /// Já existia e ganhou uma continuação.
+        var place: (measure: Int, tick: Int)?
     }
 
     /// Separa os traços que formam cifras acima da pauta. O resto segue como música.
@@ -482,8 +484,11 @@ private struct StaffJob {
         func read(_ g: [Int]) {
             let s = g.sorted().map { ink[$0] }
             if s.contains(where: { k in classifier.classify([k]).units.first?.symbol == .scribble }) { return }
-            if let text = chordReader.read(s) {
-                chords.append(WrittenChord(x: s.bounds.minX + min(0.6, s.bounds.width / 2), text: text))
+            if let r = chordReader.read(s), r.confidence > 0.3 {
+                chords.append(WrittenChord(x: s.bounds.minX + min(0.6, s.bounds.width / 2), text: r.text))
+                used.formUnion(g)
+            } else if let longer = continuation(s) {
+                chords.append(longer)
                 used.formUnion(g)
             } else if let cut = g.indices.dropFirst().max(by: { gap(g, $0) < gap(g, $1) }), gap(g, cut) > 0.3 {
                 // Duas cifras próximas.
@@ -496,10 +501,33 @@ private struct StaffJob {
         return (chords, all.indices.filter { !used.contains($0) }.map { all[$0] })
     }
 
+    /// "Am" já escrito e, depois de uma pausa, um "7" ao lado.
+    private func continuation(_ s: [InkStroke]) -> WrittenChord? {
+        let b = s.bounds
+        for item in layout.pages[page].items {
+            guard case .chord(part, staff, let measure, let tick) = item.symbol else { continue }
+            let r = item.op.bounds(layout.space)
+            let box = CGRect(x: r.minX / sp, y: (r.minY - top) / sp, width: r.width / sp, height: r.height / sp)
+            guard b.midX > box.maxX, b.minX - box.maxX < 1.6, b.minY < box.maxY + 0.5, b.maxY > box.minY - 0.5,
+                let old = result.score.parts[part].staves[staff][measure].chords?.first(where: { $0.tick == tick })?.text
+            else { continue }
+            // Não se sabe mais o tamanho da letra que veio antes.
+            let options = [1.6, 2.5, b.height / 0.8].compactMap { chordReader.read(s, after: old, height: $0) }
+            if let best = options.max(by: { $0.confidence < $1.confidence }), best.confidence > 0.4 {
+                return WrittenChord(x: b.minX, text: best.text, place: (measure, tick))
+            }
+        }
+        return nil
+    }
+
     /// Cada cifra vale a partir da nota embaixo dela, ou do tempo mais próximo onde não há nota.
     private mutating func placeChords(_ chords: [WrittenChord], _ ids: [UUID: UUID]) {
         var taken: [Int: Set<Int>] = [:]
         for c in chords.sorted(by: { $0.x < $1.x }) {
+            if let (m, tick) = c.place {
+                result.score.setChord(c.text, part: part, staff: staff, measure: m, tick: tick)
+                continue
+            }
             let b = box(at: c.x)
             let measure = result.score.parts[part].staves[staff][b.index]
             let capacity = result.score.capacity(at: b.index)

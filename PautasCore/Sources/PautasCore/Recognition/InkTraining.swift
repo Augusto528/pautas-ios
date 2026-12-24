@@ -217,7 +217,7 @@ public struct InkReader: Sendable {
         guard !ink.isEmpty else { return false }
         guard let expected = sample.esperado else {
             guard let symbol = sample.symbol else { return false }
-            if symbol.chordOnly { return interpreter.chords.letter(ink) == symbol.chordText }
+            if symbol.chordOnly { return interpreter.chords.letter(ink, capital: symbol.chordText.map(Pitch.letters.contains) ?? false) == symbol.chordText }
             let r = interpreter.classifier.classify(ink)
             let got = r.units.map(\.symbol)
             // Uma fórmula também pode ser lida número por número.

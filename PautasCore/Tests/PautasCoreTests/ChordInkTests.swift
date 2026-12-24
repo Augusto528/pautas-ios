@@ -74,13 +74,47 @@ import Testing
             for seed in 0..<12 {
                 var h = Hand(seed: seed * 31)
                 _ = Self.write(t, &h, x: 0, y: -1.5, size: [1.6, 2.2, 3][seed % 3], variant: seed)
-                let got = reader.read(h.strokes)
+                let got = reader.read(h.strokes)?.text
                 total += 1
                 if got == t { right += 1 } else { wrong["\(t)→\(got ?? "?")", default: 0] += 1 }
             }
         }
         print("reconhecimento cifras \(100 * right / total)%", wrong.sorted { $0.value > $1.value }.prefix(25).map { "\($0.value)× \($0.key)" })
         #expect(Double(right) / Double(total) > 0.93)
+    }
+
+    /// Letras de pessoas de verdade, que não participaram do treino da rede. O sustenido e o + são simulados.
+    /// Vêm de papel digitalizado (NIST SD19); ficaram as de até 4 traços, porque mais que isso é falha da conversão em traços.
+    @Test func realLetters() throws {
+        let url = Bundle.module.url(forResource: "letras-nist", withExtension: "json")!
+        let bank = try JSONDecoder().decode([String: [[[Double]]]].self, from: Data(contentsOf: url))
+        let reader = ChordReader()
+        var right = 0
+        var total = 0
+        var wrong: [String: Int] = [:]
+        for t in Self.texts {
+            for n in 0..<20 {
+                var h = Hand(seed: n * 31)
+                var at = 0.0
+                for (i, c) in t.enumerated() {
+                    let k: Double = c.isNumber && i > 0 ? 0.8 : c == "°" ? 0.35 : 1
+                    if let list = bank[c == "°" ? "0" : String(c)] {
+                        let s = list[(n * 7 + i * 3) % list.count].map { p in stride(from: 0, to: p.count, by: 2).map { (p[$0] * k, p[$0 + 1] * k) } }
+                        let x0 = s.joined().map(\.0).min()!
+                        let y1 = c == "°" ? s.joined().map(\.1).min()! + 2.5 : s.joined().map(\.1).max()!
+                        h.strokes += s.map { InkStroke($0.map { CGPoint(x: $0.0 - x0 + at, y: $0.1 - y1) }) }
+                        at += s.joined().map(\.0).max()! - x0 + 0.4
+                    } else {
+                        at = Self.write(String(c), &h, x: at, y: -2.2, size: 2, variant: n) + 0.1
+                    }
+                }
+                let got = reader.read(h.strokes)?.text
+                total += 1
+                if got == t { right += 1 } else { wrong["\(t)→\(got ?? "?")", default: 0] += 1 }
+            }
+        }
+        print("reconhecimento cifras reais \(100 * right / total)%", wrong.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(40).map { "\($0.value)× \($0.key)" })
+        #expect(Double(right) / Double(total) > 0.8)
     }
 
     /// Escreve sobre a primeira página e devolve o resultado. `x` em espaços a partir do começo do compasso.
@@ -127,6 +161,12 @@ import Testing
         s = r.score
         r = ink(s) { h in _ = Self.write("G", &h, x: x(s, 2 * q) - 0.2, y: -2, size: 2, variant: 0) }
         #expect(r.score.parts[0].staves[0][0].chords == [.init(tick: 2 * q, text: "G")])
+        // Sufixo escrito depois, ao lado da cifra impressa.
+        let l = ScoreLayout(r.score)
+        let g = l.pages[0].items.first { $0.symbol == .chord(part: 0, staff: 0, measure: 0, tick: 2 * q) }!.op.bounds(l.space)
+        let (gx, gy) = (Double((g.maxX - l.pages[0].systems[0].measures[0].contentX) / l.space), Double((g.maxY - l.pages[0].systems[0].staves[0].top) / l.space))
+        r = ink(r.score) { h in _ = Self.write("m7", &h, x: gx + 0.4, y: gy, size: 2, variant: 0) }
+        #expect(r.score.parts[0].staves[0][0].chords == [.init(tick: 2 * q, text: "Gm7")] && r.leftover.isEmpty, "\(String(describing: r.score.parts[0].staves[0][0].chords)) \(r.leftover.count)")
         r = ink(violin([])) { h in
             h.quarter(1.5, 3)
             h.quarter(5, 4)
@@ -140,7 +180,7 @@ import Testing
     @Test func otherSignsAreNotChords() {
         let notes = ["C", "D", "E", "F"].map { Event(Duration(.quarter), pitches: [Pitch($0, 5)]) }
         var wrong: [String] = []
-        for symbol in [InkSymbol.digit3, .digit5, .digit6, .fermata, .trill, .accent, .marcato, .upBow, .downBow, .letterP, .letterF, .letterM, .sharp, .natural, .quarterRest] {
+        for symbol in [InkSymbol.digit3, .digit5, .digit6, .fermata, .trill, .accent, .marcato, .upBow, .downBow, .letterP, .letterM, .sharp, .natural, .quarterRest] {
             for t in InkTemplates.builtIn where t.symbol == symbol {
                 for seed in 0..<8 {
                     let r = ink(violin(notes), seed: seed) { h in

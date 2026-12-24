@@ -11,3 +11,7 @@ Para somar as amostras exportadas em "Treinar com minha letra", junte os arquivo
 `python treinar.py <pasta HOMUS> <saida.bin> 12 <pasta de amostras>`. Os dois apps exportam no mesmo formato (`InkTraining.swift`).
 
 A rasterização em `SymbolNet.swift` precisa ser idêntica à de `treinar.py`.
+
+## Rede das cifras (`chords.bin`)
+
+Mesma arquitetura e mesmo formato de `symbols.bin`, treinada no repositório `pautas-android` com `train_chords.py`: letras e algarismos do NIST Special Database 19 (domínio público) e sustenidos, bemóis e "não é cifra" do HOMUS, com a mesma ressalva de licença. As classes estão em `SymbolNet.chordClasses`. O teste `realLetters` usa letras de pessoas que ficaram fora do treino.
