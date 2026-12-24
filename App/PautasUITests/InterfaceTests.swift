@@ -42,8 +42,8 @@ final class InterfaceTests: XCTestCase {
         app.buttons["Escolher partituras"].firstMatch.tap()
         let bar = app.navigationBars["Enviar partituras"]
         XCTAssert(bar.waitForExistence(timeout: 10))
-        // O botão da linha junta o título e a data em um rótulo só.
-        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demonstração (2)")).firstMatch
+        // A lista usa o nome do arquivo ("b.musicxml"), e o botão da linha junta nome e data em um rótulo só.
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "b (2)")).firstMatch
         let listed = copy.waitForExistence(timeout: 10)
         bar.buttons["Todas"].tap()
         shot("34-enviar")
