@@ -33,6 +33,8 @@ extension MusicXML {
         if root.first("work")?.text("work-title") != nil { score.subtitle = root.text("movement-title") }
         score.measures = Array(repeating: MeasureInfo(), count: count)
 
+        // Percussão não traz armadura.
+        let keyed = parts.firstIndex { !$0.0.isPercussion }
         for (p, (instrument, node)) in parts.enumerated() {
             if let info = listed[node.attributes["id"] ?? ""] {
                 if let name = info.text("part-name"), !name.isEmpty { score.parts[p].name = name }
@@ -44,7 +46,7 @@ extension MusicXML {
                     score.parts[p].pan = max(-1, min(1, v / 90))
                 }
             }
-            var reader = PartReader(score: score, part: p, instrument: instrument, isFirst: p == 0)
+            var reader = PartReader(score: score, part: p, instrument: instrument, isFirst: p == 0, givesKey: p == keyed)
             try reader.read(node.all("measure"))
             score = reader.score
             warnings.formUnion(reader.warnings)
@@ -52,13 +54,8 @@ extension MusicXML {
         if score.measures[0].time == nil { score.measures[0].time = TimeSignature(4, 4) }
         if score.measures[0].key == nil { score.measures[0].key = KeySignature(0) }
         if score.measures[0].tempo == nil { score.measures[0].tempo = Tempo(bpm: 120) }
-        // Anacruse: primeiro compasso mais curto em todas as partes.
-        let filled = score.parts.flatMap(\.staves).flatMap { [$0[0].ticks(voice: 0), $0[0].ticks(voice: 1)] }.max() ?? 0
-        if score.measures[0].length == nil, filled > 0, filled < score.time(at: 0).ticks,
-            first.all("measure")[0].attributes["implicit"] == "yes" || first.all("measure")[0].attributes["number"] == "0"
-        {
-            score.measures[0].length = filled
-        }
+        // Compasso incompleto é o que nenhuma parte preenche.
+        for m in score.measures.indices where score.measures[m].length ?? 0 >= score.time(at: m).ticks { score.measures[m].length = nil }
         score.dropBrokenTies()
         return Imported(score: score, warnings: warnings.sorted())
     }
@@ -97,6 +94,7 @@ extension MusicXML {
         let part: Int
         let instrument: Instrument
         let isFirst: Bool
+        let givesKey: Bool
         var warnings = Set<String>()
 
         private var divisions = 1.0
@@ -105,11 +103,12 @@ extension MusicXML {
         private var openWedges: [String: (crescendo: Bool, from: UUID)] = [:]
         private var ending: [Int]?
 
-        init(score: Score, part: Int, instrument: Instrument, isFirst: Bool) {
+        init(score: Score, part: Int, instrument: Instrument, isFirst: Bool, givesKey: Bool) {
             self.score = score
             self.part = part
             self.instrument = instrument
             self.isFirst = isFirst
+            self.givesKey = givesKey
         }
 
         private struct Pending {
@@ -133,16 +132,18 @@ extension MusicXML {
 
         private mutating func read(_ node: Node, _ m: Int) throws {
             var cursor = 0
+            var extent = 0
             var lanes: [String: (staff: Int, voice: Int)] = [:]
             var nextVoice = [Int: Int]()
             var filled: [Int: Int] = [:]
             var pending: [Int: Pending] = [:]
             var tuplets: [String: (value: Tuplet, unit: Int, used: Int)] = [:]
-            var chordTarget: (staff: Int, voice: Int)?
+            var chordTarget: (staff: Int, voice: Int, first: Int)?
             var graces: [Int: Grace] = [:]
             let staves = score.parts[part].staves.count
 
             for child in node.children {
+                defer { extent = max(extent, cursor) }
                 switch child.name {
                 case "attributes": attributes(child, m, cursor)
                 case "backup": cursor = max(0, cursor - ticks(child))
@@ -157,7 +158,7 @@ extension MusicXML {
                 case "sound":
                     landmark(child.attributes, "", signs: [], m)
                     if isFirst, let t = child.attributes["tempo"].flatMap(Double.init), t > 0, score.measures[m].tempo == nil {
-                        score.measures[m].tempo = Tempo(bpm: t)
+                        score.measures[m].tempo = Tempo(importing: t)
                     }
                 case "note":
                     if child.first("cue") != nil {
@@ -176,9 +177,15 @@ extension MusicXML {
                         }
                         continue
                     }
-                    if isChord, let c = chordTarget {
-                        if let note = pitch(child), let last = score.parts[part].staves[c.staff][m].voices[c.voice].indices.last {
-                            score.parts[part].staves[c.staff][m].voices[c.voice][last].add(note)
+                    if isChord {
+                        // Sem alvo, a nota principal foi omitida e esta vai junto.
+                        if let c = chordTarget, var note = pitch(child) {
+                            let last = score.parts[part].staves[c.staff][m].voices[c.voice].count - 1
+                            let tied = note.tied
+                            for i in stride(from: c.first, through: last, by: 1) {
+                                note.tied = i < last ? true : tied
+                                score.parts[part].staves[c.staff][m].voices[c.voice][i].add(note)
+                            }
                         }
                         continue
                     }
@@ -222,10 +229,10 @@ extension MusicXML {
                     }
                     if rest == nil, let g = graces.removeValue(forKey: staff) { events[0].grace = Grace(Array(g.notes.prefix(8)), slash: g.slash) }
                     for l in child.all("lyric") { lyric(l, &events[0]) }
-                    notations(child, &events[0], m)
+                    notations(child, &events[0], staff)
+                    chordTarget = (lane.staff, lane.voice, score.parts[part].staves[lane.staff][m].voices[lane.voice].count)
                     score.parts[part].staves[lane.staff][m].voices[lane.voice] += events
                     filled[key] = start + events.reduce(0) { $0 + $1.ticks }
-                    chordTarget = lane
                 default: break
                 }
             }
@@ -239,14 +246,19 @@ extension MusicXML {
                     if let w = q.wedge { openWedges[w.number] = (w.crescendo, score.parts[part].staves[s][m].voices[v][i].id) }
                 }
             }
+            // Regulador que fecha depois da última nota da pauta termina nela.
+            for w in closingWedges {
+                guard let last = score.parts[part].staves[w.staff][m].voices.first(where: { !$0.isEmpty })?.last, last.id != w.from else { continue }
+                close(w, at: last.id)
+                closingWedges.removeAll { $0.from == w.from }
+            }
             for s in 0..<staves {
                 for v in 0..<2 where score.parts[part].staves[s][m].voices[v].allSatisfy({ $0.isRest && $0.dynamic == nil && $0.text == nil }) {
                     score.parts[part].staves[s][m].voices[v] = []
                 }
             }
-            if isFirst, node.attributes["implicit"] == "yes", m > 0 {
-                let used = score.parts[part].staves.map { max($0[m].ticks(voice: 0), $0[m].ticks(voice: 1)) }.max() ?? 0
-                if used > 0, used < score.time(at: m).ticks { score.measures[m].length = used }
+            if node.attributes["implicit"] == "yes" || m == 0 && node.attributes["number"] == "0", extent > 0 {
+                score.measures[m].length = max(score.measures[m].length ?? 0, extent)
             }
             if isFirst { score.measures[m].ending = ending ?? score.measures[m].ending }
             if node.all("barline").contains(where: { $0.first("ending")?.attributes["type"] != "start" && $0.first("ending") != nil }) {
@@ -295,7 +307,7 @@ extension MusicXML {
         private mutating func attributes(_ n: Node, _ m: Int, _ cursor: Int) {
             if let d = n.text("divisions").flatMap(Double.init), d > 0 { divisions = d }
             if let t = n.first("transpose") { transpose = MusicXML.transposition(t) }
-            if isFirst, let k = n.first("key")?.text("fifths").flatMap(Int.init), !instrument.isPercussion {
+            if givesKey, let k = n.first("key")?.text("fifths").flatMap(Int.init), !instrument.isPercussion {
                 // A armadura é guardada em sons reais.
                 let concert = KeySignature(k).written(forTransposition: -transpose.semitones)
                 score.measures[m].key = m > 0 && score.key(at: m - 1) == concert ? nil : concert
@@ -326,7 +338,7 @@ extension MusicXML {
             guard isFirst else { return }
             if n.first("repeat")?.attributes["direction"] == "forward" { score.measures[m].repeatStart = true }
             if let r = n.first("repeat"), r.attributes["direction"] == "backward" {
-                score.measures[m].repeatEnd = max(2, r.attributes["times"].flatMap(Int.init) ?? 2)
+                score.measures[m].repeatEnd = max(2, min(16, r.attributes["times"].flatMap(Int.init) ?? 2))
             }
             if let e = n.first("ending"), e.attributes["type"] == "start" {
                 let numbers = (e.attributes["number"] ?? "1").split { !$0.isNumber }.compactMap { Int($0) }
@@ -374,14 +386,14 @@ extension MusicXML {
                         guard isFirst, let bpm = c.text("per-minute").flatMap(leadingNumber), bpm > 0,
                             let unit = c.text("beat-unit").flatMap(typeNames.firstIndex(of:)).flatMap(NoteValue.init)
                         else { continue }
-                        score.measures[m].tempo = Tempo(bpm: bpm, beat: Duration(unit, dots: c.all("beat-unit-dot").count))
+                        score.measures[m].tempo = Tempo(importing: bpm, beat: Duration(unit, dots: c.all("beat-unit-dot").count))
                         metronome = true
                     default: break
                     }
                 }
             }
             if let t = n.first("sound")?.attributes["tempo"].flatMap(Double.init), t > 0, isFirst, !metronome {
-                score.measures[m].tempo = Tempo(bpm: t)
+                score.measures[m].tempo = Tempo(importing: t)
                 metronome = true
             }
             if landmark(n.first("sound")?.attributes ?? [:], words ?? "", signs: n.all("direction-type").flatMap(\.children).map(\.name), m) { return }
@@ -461,11 +473,13 @@ extension MusicXML {
             return d
         }
 
-        private mutating func notations(_ n: Node, _ e: inout Event, _ m: Int) {
-            for w in closingWedges {
-                if let l = score.location(of: w.from) { score[l].hairpin = Hairpin(crescendo: w.crescendo, to: e.id) }
-            }
-            closingWedges = []
+        private mutating func close(_ w: (crescendo: Bool, from: UUID, staff: Int), at end: UUID) {
+            if let l = score.location(of: w.from) { score[l].hairpin = Hairpin(crescendo: w.crescendo, to: end) }
+        }
+
+        private mutating func notations(_ n: Node, _ e: inout Event, _ staff: Int) {
+            for w in closingWedges where w.staff == staff { close(w, at: e.id) }
+            closingWedges.removeAll { $0.staff == staff }
             for block in n.all("notations") {
                 for s in block.all("slur").sorted(by: { a, _ in a.attributes["type"] == "stop" }) {
                     let number = s.attributes["number"] ?? "1"

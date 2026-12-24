@@ -266,7 +266,8 @@ public struct Score: Codable, Hashable, Sendable {
     public mutating func numberDuplicates() {
         for (id, group) in Dictionary(grouping: parts.indices, by: { parts[$0].instrumentID }) where group.count > 1 {
             let base = Instrument.with(id: id)
-            for (n, i) in group.enumerated() where parts[i].name.hasPrefix(base.name) {
+            // Nome escrito à mão, como "Violino solo", não muda.
+            for (n, i) in group.enumerated() where parts[i].name == base.name || parts[i].name.hasPrefix(base.name + " ") && parts[i].name.dropFirst(base.name.count + 1).allSatisfy(\.isNumber) {
                 parts[i].name = "\(base.name) \(n + 1)"
                 parts[i].abbreviation = "\(base.abbreviation) \(n + 1)"
             }
@@ -291,7 +292,7 @@ public struct Score: Codable, Hashable, Sendable {
             }
             && events.allSatisfy { e in
                 (0...2).contains(e.duration.dots) && (e.duration.tuplet.map { (2...15).contains($0.actual) && (1...15).contains($0.normal) } ?? true)
-                    && (e.notes + (e.grace?.notes ?? [])).allSatisfy { (0...80).contains($0.pitch.step) && (-2...2).contains($0.pitch.alter) }
+                    && (e.notes + (e.grace?.notes ?? [])).allSatisfy { (-30...110).contains($0.pitch.step) && (-2...2).contains($0.pitch.alter) }
                     && (e.lyrics?.count ?? 0) <= Event.verses && (e.grace.map { (1...8).contains($0.notes.count) } ?? true)
             }
             && measures.allSatisfy { m in
@@ -338,6 +339,22 @@ public struct Score: Codable, Hashable, Sendable {
         return (0, 0)
     }
 
+    /// Lugares dos eventos, em ordem de parte, pauta, compasso e voz.
+    public func locations(_ ids: Set<UUID>) -> [Location] {
+        guard !ids.isEmpty else { return [] }
+        var out: [Location] = []
+        for (p, part) in parts.enumerated() {
+            for (s, staff) in part.staves.enumerated() {
+                for (m, bar) in staff.enumerated() {
+                    for (v, voice) in bar.voices.enumerated() {
+                        for (i, e) in voice.enumerated() where ids.contains(e.id) { out.append(Location(part: p, staff: s, measure: m, voice: v, index: i)) }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     public func location(of id: UUID) -> Location? {
         for p in parts.indices {
             for s in parts[p].staves.indices {
@@ -372,7 +389,9 @@ public struct Score: Codable, Hashable, Sendable {
         let m = parts[part].staves[staff][measure]
         let used = m.voices.indices.filter { !m.voices[$0].isEmpty }.map { m.ticks(voice: $0) }
         guard let widest = used.max() else { return 0 }
-        return widest > capacity ? widest - capacity : (used.min() ?? 0) - capacity
+        let off = widest > capacity ? widest - capacity : (used.min() ?? 0) - capacity
+        // Quiálteras de 11 ou 13 não dividem o tempo em partes inteiras: sobram alguns instantes.
+        return abs(off) < 64 ? 0 : off
     }
 }
 

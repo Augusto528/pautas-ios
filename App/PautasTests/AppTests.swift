@@ -263,6 +263,26 @@ import UIKit
         e.saveNow()
         let saved = try e.store.load(e.url)
         #expect(saved == e.score)
+        // Sair logo depois de escrever não perde a tinta que ainda esperava.
+        e.undo()
+        view.delay = 60
+        canvas.drawing = PKDrawing(strokes: [stroke])
+        #expect(e.close())
+        let left = try e.store.load(e.url)
+        #expect(left.parts[0].staves[0][1].voices[0].contains { !$0.isRest })
+    }
+
+    @Test func visiblePartFollowsReordering() throws {
+        let e = try editor(score())
+        e.visibleParts = [1]
+        e.edit { $0.parts.swapAt(0, 1) }
+        #expect(e.visibleParts == [0])
+        e.edit { $0.parts.remove(at: 0) }
+        #expect(e.visibleParts == nil)
+        e.undo()
+        // Pasta que sumiu: não dá para salvar, e fechar avisa.
+        try FileManager.default.removeItem(at: e.store.root)
+        #expect(!e.close() && e.message != nil)
     }
 
     @Test func eraserTakesOneSymbol() throws {

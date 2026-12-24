@@ -26,6 +26,8 @@ struct LibraryView: View {
             reception.open = openProject
             // O que ainda não foi gravado precisa entrar na comparação.
             reception.prepare = { open?.close() }
+            // A aberta foi substituída: a próxima gravação dela apagaria a que chegou.
+            reception.replaced = { urls in if let e = open, urls.contains(where: { $0.standardizedFileURL == e.url.standardizedFileURL }) { openProject(e.url) } }
         }
         .alert("Não foi possível abrir", isPresented: .init(get: { message != nil }, set: { if !$0 { message = nil } })) {} message: { Text(message ?? "") }
         #if DEBUG
@@ -59,6 +61,7 @@ private struct FolderView: View {
     @State private var sending = false
     @State private var leaving: ExportItem?
     @State private var training = false
+    @State private var zipping = false
     @State private var namingFolder = false
     @State private var renaming: ProjectStore.Entry?
     @State private var deleting: ProjectStore.Entry?
@@ -75,6 +78,7 @@ private struct FolderView: View {
             shelf
         }
         .background(Color("Mesa"))
+        .overlay { if zipping { Working(text: "Juntando as partituras…") } }
         .navigationTitle(isRoot ? "" : title)
         .navigationBarTitleDisplayMode(isRoot ? .inline : .automatic)
         // Sobre o palco escuro, os botões e a hora ficam claros.
@@ -102,10 +106,21 @@ private struct FolderView: View {
                     Menu("Enviar", systemImage: "square.and.arrow.up.on.square") {
                         Button("Escolher partituras", systemImage: "checklist") { sending = true }
                         Button("Todas em um arquivo ZIP", systemImage: "doc.zipper") {
-                            attempt {
-                                let url = URL.temporaryDirectory.appending(path: "pautas-biblioteca.zip")
-                                try store.exportAll().write(to: url)
-                                leaving = ExportItem(urls: [url])
+                            zipping = true
+                            Task {
+                                let r = await Task.detached(priority: .userInitiated) { [store] in
+                                    Result { () throws -> (url: URL, failed: [String]) in
+                                        let url = URL.temporaryDirectory.appending(path: "pautas-biblioteca.zip")
+                                        let all = try store.exportAll()
+                                        try all.data.write(to: url)
+                                        return (url, all.failed)
+                                    }
+                                }.value
+                                zipping = false
+                                attempt {
+                                    let all = try r.get()
+                                    leaving = ExportItem(urls: [all.url], left: all.failed)
+                                }
                             }
                         }
                     }
@@ -143,7 +158,11 @@ private struct FolderView: View {
                 attempt { open(try store.create(score, in: folder)) }
             }
         }
-        .sheet(item: $leaving) { ShareSheet(items: $0.urls) }
+        .sheet(item: $leaving) { item in
+            ShareSheet(items: item.urls).onDisappear {
+                if !item.left.isEmpty { notice = ("Algumas ficaram de fora", "Não foi possível ler: " + item.left.joined(separator: ", ") + ".") }
+            }
+        }
         .fullScreenCover(isPresented: $training) { TrainingView() }
         .sheet(item: $moving) { entry in
             FolderPicker(store: store) { target in attempt { try store.move(entry.url, to: target) } }
@@ -347,7 +366,7 @@ private struct Stage: View {
 
 private func thumbnail(_ store: ProjectStore, _ url: URL) -> UIImage? {
     guard let score = try? store.load(url) else { return nil }
-    let layout = ScoreLayout(score)
+    let layout = ScoreLayout(score.opening(80))
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     return UIGraphicsImageRenderer(size: layout.pageSize, format: format).image { ctx in
@@ -456,10 +475,7 @@ private struct FirstPage: View {
     let score: Score
 
     var body: some View {
-        var short = score
-        // Só a primeira página interessa: menos compassos deixam a prévia imediata.
-        if short.measures.count > 40 { short.deleteMeasures(40...(short.measures.count - 1)) }
-        let layout = ScoreLayout(short)
+        let layout = ScoreLayout(score.opening(80))
         return Canvas { context, size in
             context.withCGContext { cg in
                 cg.scaleBy(x: size.width / layout.pageSize.width, y: size.width / layout.pageSize.width)

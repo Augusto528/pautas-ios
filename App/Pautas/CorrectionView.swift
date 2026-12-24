@@ -177,13 +177,9 @@ struct TransposeView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Aplicar") {
-                        var s = editor.score
-                        s.transpose(semitones: semitones)
-                        if (try? s.validate()) == nil {
-                            editor.message = "Algumas notas sairiam da extensão que cabe na partitura. Escolha um intervalo menor."
-                        } else {
-                            editor.edit { $0 = s }
-                        }
+                        var fits = true
+                        editor.edit { fits = $0.transpose(semitones: semitones) }
+                        if !fits { editor.message = "Algumas notas sairiam da extensão que cabe na partitura. Escolha um intervalo menor." }
                         dismiss()
                     }
                     .disabled(semitones == 0)

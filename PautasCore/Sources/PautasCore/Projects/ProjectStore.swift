@@ -90,24 +90,31 @@ public struct ProjectStore: Sendable {
     public func move(_ url: URL, to folder: URL) throws {
         let isFolder = url.pathExtension != Self.fileExtension
         // Uma pasta não pode ir para dentro de si mesma.
-        guard !(folder.standardizedFileURL.path + "/").hasPrefix(url.standardizedFileURL.path + "/") else { return }
+        guard !(folder.standardizedFileURL.path + "/").hasPrefix(url.standardizedFileURL.path + "/"),
+            url.deletingLastPathComponent().standardizedFileURL.path != folder.standardizedFileURL.path
+        else { return }
         let name = isFolder ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
         try FileManager.default.moveItem(at: url, to: freeURL(name, in: folder, isFolder: isFolder))
     }
 
     // MARK: Levar para outro aparelho
 
-    /// Um ZIP com `pasta/título.musicxml` para cada partitura, que o iPad e o Android leem.
-    public func exportAll() throws -> Data {
+    /// Um ZIP com `pasta/título.musicxml` para cada partitura, que o iPad e o Android leem. `failed` são as que não puderam ser lidas.
+    public func exportAll() throws -> (data: Data, failed: [String]) {
         let base = root.standardizedFileURL.path + "/"
         var files: [(name: String, data: Data)] = []
+        var failed: [String] = []
         for folder in folders() {
             for e in try entries(in: folder) where !e.isFolder {
                 let path = e.url.standardizedFileURL.deletingPathExtension().path
-                files.append(((path.hasPrefix(base) ? String(path.dropFirst(base.count)) : e.name) + ".musicxml", MusicXML.export(try load(e.url))))
+                guard let score = try? load(e.url) else {
+                    failed.append(e.name)
+                    continue
+                }
+                files.append(((path.hasPrefix(base) ? String(path.dropFirst(base.count)) : e.name) + ".musicxml", MusicXML.export(score)))
             }
         }
-        return Zip.archive(files)
+        return (Zip.archive(files), failed)
     }
 
     // MARK: Versões
@@ -135,7 +142,8 @@ public struct ProjectStore: Sendable {
 
     // MARK: Nomes
 
-    static func clean(_ name: String) -> String {
+    /// Nome que serve para um arquivo em qualquer sistema.
+    public static func clean(_ name: String) -> String {
         let cleaned = name.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|\n\r\0")).joined(separator: "-")
             .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
         return cleaned.isEmpty ? "Sem título" : String(cleaned.prefix(100))

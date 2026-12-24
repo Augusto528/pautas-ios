@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private let store: ProjectStore
     /// Fecha a partitura aberta antes de mexer nos arquivos.
     @ObservationIgnored var prepare: () -> Void = {}
+    @ObservationIgnored var replaced: ([URL]) -> Void = { _ in }
     @ObservationIgnored var open: (URL) -> Void = { _ in }
 
     init(store: ProjectStore) { self.store = store }
@@ -52,6 +53,7 @@ import UniformTypeIdentifiers
         let r = try store.receive(m, choices, into: folder)
         let warnings = m.scores.flatMap(\.warnings)
         if m.scores.count == 1, failed.isEmpty, warnings.isEmpty, let url = r.added.first ?? r.replaced.first ?? m.twins.values.first?.other.url { return open(url) }
+        replaced(r.replaced)
         func line(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : n == 1 ? "1 \(one)" : "\(n) \(many)" }
         var lines = [
             line(r.added.count, "partitura acrescentada.", "partituras acrescentadas."), line(r.replaced.count, "partitura substituída. A anterior ficou nas versões.", "partituras substituídas. As anteriores ficaram nas versões."),

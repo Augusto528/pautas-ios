@@ -522,7 +522,7 @@ struct Engraver {
         func dots(_ x: CGFloat) {
             for t in staffTops {
                 for y in [1.5, 2.5] {
-                    system.items.append(DrawItem(op: .glyph(.repeatDot, CGPoint(x: x, y: t + (y + 0) * sp), scale: 1), symbol: symbol))
+                    system.items.append(DrawItem(op: .glyph(.repeatDot, CGPoint(x: x, y: t + y * sp), scale: 1), symbol: symbol))
                 }
             }
         }
@@ -767,7 +767,7 @@ struct Engraver {
     private func drawBeam(_ pen: inout StaffPen, _ placed: [Placed], _ g: Range<Int>) {
         let up = placed[g.lowerBound].up
         let direction: CGFloat = up ? 1 : -1
-        func beam(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat, _ level: Int, _ id: UUID) {
+        func beam(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat, _ level: Int) {
             let d = CGFloat(level) * 0.75 * sp * direction
             let t = 0.5 * sp * direction
             pen.items.append(
@@ -794,10 +794,10 @@ struct Engraver {
                     // Barra parcial aponta para dentro do grupo.
                     let toLeft = i > g.lowerBound && (i == g.upperBound - 1 || a.tick % ticksPerQuarter != 0)
                     let dx = (toLeft ? -1.1 : 1.1) * sp
-                    beam(stemX(a), a.tip!, stemX(a) + dx, a.tip! + slope * dx, level, a.event.id)
+                    beam(stemX(a), a.tip!, stemX(a) + dx, a.tip! + slope * dx, level)
                 } else {
                     let b = placed[j]
-                    beam(stemX(a) - half, a.tip!, stemX(b) + half, b.tip!, level, a.event.id)
+                    beam(stemX(a) - half, a.tip!, stemX(b) + half, b.tip!, level)
                 }
                 i = j + 1
             }
@@ -1104,7 +1104,7 @@ struct Engraver {
             }
             curve(&pen, a, b, height: above ? -h : h, id: id, .slur(id))
         }
-        let index = Dictionary(uniqueKeysWithValues: placed.enumerated().map { ($1.event.id, $0) })
+        let index = Dictionary(placed.enumerated().map { ($1.event.id, $0) }, uniquingKeysWith: { a, _ in a })
         for (i, p) in placed.enumerated() {
             guard let to = p.event.slurTo else { continue }
             if let j = index[to], j > i {
@@ -1139,7 +1139,7 @@ struct Engraver {
     private func drawDynamics(
         _ pen: inout StaffPen, _ placed: [Placed], _ lane: (part: Int, staff: Int), range: Range<Int>, boxes: [MeasureBox], endX: CGFloat
     ) {
-        let byID = Dictionary(uniqueKeysWithValues: placed.map { ($0.event.id, $0) })
+        let byID = Dictionary(placed.map { ($0.event.id, $0) }, uniquingKeysWith: { a, _ in a })
         func bottom(_ x1: CGFloat, _ x2: CGFloat) -> CGFloat {
             placed.filter { $0.x > x1 - 2 * sp && $0.x < x2 + 2 * sp }.map(\.bottom).max() ?? 4 * sp
         }

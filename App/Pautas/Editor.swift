@@ -2,7 +2,7 @@ import Observation
 import PautasCore
 import SwiftUI
 
-enum Tool: String, CaseIterable {
+enum Tool: CaseIterable {
     case pen, select, insert, erase
 
     var name: String {
@@ -30,7 +30,7 @@ final class Editor {
     private(set) var layout: ScoreLayout
     /// Muda a cada diagramação, para a tela saber quando redesenhar.
     private(set) var revision = 0
-    private(set) var url: URL
+    let url: URL
     let store: ProjectStore
     let player = Player()
 
@@ -73,6 +73,9 @@ final class Editor {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var dragOrigin: Score?
+    @ObservationIgnored private var dragSteps = 0
+    /// Converte a tinta que ainda espera na tela. Sem isto, sair ou desfazer logo depois de escrever a perderia.
+    @ObservationIgnored var commitInk: () -> Void = {}
 
     struct Correction {
         var page: Int
@@ -102,6 +105,7 @@ final class Editor {
     // MARK: Edição
 
     func edit(_ change: (inout Score) -> Void) {
+        commitInk()
         var new = score
         change(&new)
         apply(new)
@@ -117,9 +121,16 @@ final class Editor {
     }
 
     private func replace(_ new: Score) {
+        let shown = visibleParts?.map { score.parts[$0].id }
         score = new
         lastInk = nil
-        if let v = visibleParts, v.contains(where: { $0 >= new.parts.count }) { visibleParts = nil } else { relayout() }
+        if let shown {
+            // Partes removidas ou reordenadas: continua à vista a mesma, e não a que ficou no lugar dela.
+            let now = shown.compactMap { id in new.parts.firstIndex { $0.id == id } }
+            visibleParts = now.isEmpty ? nil : now
+        } else {
+            relayout()
+        }
         cursor.part = min(cursor.part, max(0, new.parts.count - 1))
         if new.parts.indices.contains(cursor.part) { cursor.staff = min(cursor.staff, new.parts[cursor.part].staves.count - 1) }
         cursor.measure = min(cursor.measure, new.measures.count - 1)
@@ -138,12 +149,14 @@ final class Editor {
     }
 
     func undo() {
+        commitInk()
         guard let last = undoStack.popLast() else { return }
         redoStack.append(score)
         replace(last)
     }
 
     func redo() {
+        commitInk()
         guard let next = redoStack.popLast() else { return }
         undoStack.append(score)
         replace(next)
@@ -170,9 +183,18 @@ final class Editor {
         }
     }
 
-    func close() {
-        player.stop()
+    /// Guarda tudo, inclusive a tinta que ainda não virou nota.
+    func suspend() {
+        commitInk()
         saveNow()
+    }
+
+    /// Falso quando não foi possível salvar: fechar agora perderia o trabalho.
+    @discardableResult
+    func close() -> Bool {
+        player.stop()
+        suspend()
+        return !dirty
     }
 
     func restore(_ version: ProjectStore.Version) {
@@ -371,8 +393,7 @@ final class Editor {
 
     /// Na ordem da partitura, para a primeira ser sempre a mesma.
     var selectedEvents: [Event] {
-        let places: [Location] = selection.compactMap { score.location(of: $0) }
-        return places.sorted { ($0.part, $0.staff, $0.measure, $0.voice, $0.index) < ($1.part, $1.staff, $1.measure, $1.voice, $1.index) }.map { score[$0] }
+        score.locations(selection).map { score[$0] }
     }
 
     func setDuration(_ value: NoteValue) {
@@ -406,10 +427,9 @@ final class Editor {
 
     /// Ids selecionados em ordem de leitura, dentro da primeira parte selecionada.
     private var ordered: [UUID] {
-        let l = selection.compactMap { id in score.location(of: id).map { (id, $0) } }
-        guard let first = l.map(\.1).min(by: { ($0.part, $0.staff, $0.voice) < ($1.part, $1.staff, $1.voice) }) else { return [] }
-        return l.filter { $0.1.part == first.part && $0.1.staff == first.staff && $0.1.voice == first.voice }
-            .sorted { ($0.1.measure, $0.1.index) < ($1.1.measure, $1.1.index) }.map(\.0)
+        let l = score.locations(selection)
+        guard let first = l.min(by: { ($0.part, $0.staff, $0.voice) < ($1.part, $1.staff, $1.voice) }) else { return [] }
+        return l.filter { $0.part == first.part && $0.staff == first.staff && $0.voice == first.voice }.map { score[$0].id }
     }
 
     func toggleSlur() {
@@ -461,8 +481,9 @@ final class Editor {
 
     func move(steps: Int) {
         let step = selectedStep
+        let before = score
         edit { $0.moveDiatonic(selection, by: steps, onlyStep: step) }
-        if let step { selectedStep = step + steps }
+        if let step, score != before { selectedStep = step + steps }
     }
 
     func transpose(_ semitones: Int) { edit { $0.moveChromatic(selection, by: semitones) } }
@@ -479,7 +500,9 @@ final class Editor {
     /// Arrastar mostra o resultado ao vivo e vira uma única etapa de desfazer.
     func drag(steps: Int) {
         if dragOrigin == nil { dragOrigin = score }
-        guard var s = dragOrigin else { return }
+        // O gesto avisa muitas vezes por grau, e cada aviso diagramaria tudo de novo.
+        guard steps != dragSteps, var s = dragOrigin else { return }
+        dragSteps = steps
         s.moveDiatonic(selection, by: steps, onlyStep: selectedStep)
         score = s
         relayout()
@@ -488,6 +511,7 @@ final class Editor {
     func endDrag(steps: Int, cancelled: Bool) {
         guard let origin = dragOrigin else { return }
         dragOrigin = nil
+        dragSteps = 0
         let moved = score
         score = origin
         if cancelled { relayout() } else {
@@ -539,7 +563,7 @@ final class Editor {
 
     /// Do primeiro ao último compasso com algo selecionado.
     func playSelection() {
-        let measures = selection.compactMap { score.location(of: $0)?.measure }
+        let measures = score.locations(selection).map(\.measure)
         guard let a = measures.min(), let b = measures.max(), let r = Performance(score).range(a...b) else { return }
         player.play(score, from: r.lowerBound, to: r.upperBound)
         if let e = player.error { message = e }

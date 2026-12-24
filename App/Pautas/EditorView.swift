@@ -85,14 +85,14 @@ struct EditorView: View {
         .alert("Pautas", isPresented: .init(get: { editor.message != nil }, set: { if !$0 { editor.message = nil } })) {} message: { Text(editor.message ?? "") }
         .overlay { if exporting { ProgressView("Gerando áudio").padding(28).background(.regularMaterial, in: .rect(cornerRadius: 14)) } }
         // Sair do app a qualquer momento não pode perder trabalho.
-        .onChange(of: phase) { if phase != .active { editor.saveNow() } }
+        .onChange(of: phase) { if phase != .active { editor.suspend() } }
         .interactiveDismissDisabled()
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
             Button("Biblioteca", systemImage: "chevron.left") {
-                editor.close()
+                guard editor.close() else { return }
                 NotificationCenter.default.post(name: .libraryChanged, object: nil)
                 dismiss()
             }
@@ -113,13 +113,13 @@ struct EditorView: View {
             Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }
             Button("Compasso", systemImage: "ruler") { sheet = .measure }
             Menu("Compartilhar", systemImage: "square.and.arrow.up") {
-                    Button("PDF", systemImage: "doc.richtext") { exportPDF([editor.visibleParts]) }
-                    if editor.score.parts.count > 1 {
-                        Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.indices.map { [$0] }) }
-                    }
-                    Button("MusicXML", systemImage: "music.note.list") { exportData(MusicXML.export(editor.score), "musicxml") }
-                    Button("MIDI", systemImage: "pianokeys") { exportData(MIDIFile.export(editor.score), "mid") }
-                    Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
+                Button("PDF", systemImage: "doc.richtext") { exportPDF([editor.visibleParts]) }
+                if editor.score.parts.count > 1 {
+                    Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.indices.map { [$0] }) }
+                }
+                Button("MusicXML", systemImage: "music.note.list") { exportData(MusicXML.export(editor.score), "musicxml") }
+                Button("MIDI", systemImage: "pianokeys") { exportData(MIDIFile.export(editor.score), "mid") }
+                Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
             }
             Menu("Mais", systemImage: "ellipsis.circle") {
                 Section {
@@ -159,14 +159,14 @@ struct EditorView: View {
 
     // MARK: Exportação
 
-    private func file(_ name: String, _ ext: String) -> URL {
-        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        return URL.temporaryDirectory.appending(path: safe.isEmpty ? "Partitura" : safe).appendingPathExtension(ext)
+    private func file(_ ext: String, part: String? = nil) -> URL {
+        let name = [editor.score.title, part].compactMap { $0.map(ProjectStore.clean) }.joined(separator: " - ")
+        return URL.temporaryDirectory.appending(path: name).appendingPathExtension(ext)
     }
 
     private func exportData(_ data: Data, _ ext: String) {
         do {
-            let url = file(editor.score.title, ext)
+            let url = file(ext)
             try data.write(to: url)
             export = ExportItem(urls: [url])
         } catch { editor.message = error.localizedDescription }
@@ -175,9 +175,10 @@ struct EditorView: View {
     private func exportPDF(_ sets: [[Int]?]) {
         do {
             export = ExportItem(
-                urls: try sets.map { parts in
-                    let suffix = parts.map { " - " + editor.score.parts[$0[0]].name } ?? ""
-                    let url = file(editor.score.title + suffix, "pdf")
+                urls: try sets.enumerated().map { i, parts in
+                    // Numeradas, porque duas partes podem ter o mesmo nome.
+                    let name = parts.map { (sets.count > 1 ? "\(i + 1) " : "") + editor.score.parts[$0[0]].name }
+                    let url = file("pdf", part: name)
                     // Parte avulsa sai sempre como o músico lê.
                     try ScoreRenderer.pdf(parts?.count == 1 ? editor.score.transposed() : editor.score, parts: parts).write(to: url)
                     return url
@@ -187,7 +188,7 @@ struct EditorView: View {
 
     private func exportAudio() {
         let score = editor.score
-        let url = file(score.title, "wav")
+        let url = file("wav")
         let chords = editor.player.playsChords
         editor.player.stop()
         exporting = true
@@ -204,6 +205,8 @@ struct EditorView: View {
 struct ExportItem: Identifiable {
     let id = UUID()
     let urls: [URL]
+    /// Partituras que não puderam ser lidas.
+    var left: [String] = []
 }
 
 struct ShareSheet: UIViewControllerRepresentable {

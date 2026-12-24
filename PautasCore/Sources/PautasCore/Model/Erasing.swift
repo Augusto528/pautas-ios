@@ -86,6 +86,7 @@ extension Score {
             return
         }
         let plain = measures[next].time == nil && measures[next].key == nil && measures[next].repeatStart != true && measures[next].landmarks == nil
+            && measures[next].tempo == nil && measures[next].rehearsal == nil
         let empty = parts.allSatisfy { $0.staves.allSatisfy { $0[next].voices.allSatisfy(\.isEmpty) && $0[next].chords == nil } }
         guard let left = measures[m].length else {
             if next == measures.count - 1, empty, plain { deleteMeasures(next...next) }

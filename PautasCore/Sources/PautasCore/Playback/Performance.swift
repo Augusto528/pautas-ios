@@ -81,11 +81,6 @@ public struct Performance: Sendable {
 
     /// Cada cifra é atacada de novo a cada compasso.
     private mutating func playChords(_ score: Score) {
-        struct Strike: Hashable {
-            var start: Int
-            var midi: [Int]
-        }
-        var played = Set<Strike>()
         // A cifra vale até a próxima, de qualquer pauta: duas harmonias não soam juntas.
         var current: (part: Int, midi: [Int])?
         for bar in bars {

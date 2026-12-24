@@ -38,10 +38,12 @@ As partituras ficam no app Arquivos, em **No Meu iPad > Pautas**. Faça uma cóp
 - **Espaço para escrever:** enquanto o compasso não estiver completo, sobra lugar depois da última figura para escrever o resto. Uma figura que passe um pouco da barra volta para o compasso, se couber nele. Para abrir mais, use *Largura extra para escrever* no botão da régua.
 - **Transpor:** *Mais > Transpor partitura* muda notas, armaduras e cifras de todas as partes, até uma oitava para cima ou para baixo.
 - **Repetições e finais:** no botão da régua ficam repetição, casas, segno, coda, *Fine*, D.C. e D.S. Depois de um D.C. ou D.S. não se repete mais nada e vale a última casa.
+- **Anacruse:** ligue *Compasso incompleto* no botão da régua e escolha quantos tempos ele tem.
 - **Tocar:** botões no alto. No menu do metrônomo ficam a velocidade, a contagem antes de tocar, as cifras (tocadas ao piano), tocar a partir do cursor e tocar ou repetir só o que está selecionado.
 - **Compartilhar:** o botão de compartilhar gera PDF, MusicXML, MIDI ou WAV e abre a folha do iPad, com WhatsApp, e-mail e os outros apps instalados. O MIDI não leva as cifras.
 - **Entre iPad e Android, com uma pasta:** na biblioteca, *Enviar > Escolher partituras* grava um arquivo MusicXML por partitura na pasta que você escolher, como uma do Google Drive. No outro aparelho, *Importar* abre a mesma pasta e aceita vários arquivos de uma vez. *Enviar > Todas em um arquivo ZIP* leva tudo de uma vez. Não é uma sincronização automática: cada envio e cada importação começam com um toque seu, e as anotações à mão não vão no MusicXML. A sua letra vai por *Treinar com minha letra > Exportar amostras* e *Importar amostras*.
 - **Partituras repetidas:** ao enviar e ao importar, o Pautas compara a música e o título e pergunta, para cada repetida, se deve pular, substituir ou manter as duas. Ao importar, a substituída fica nas versões. Ao enviar, marque os arquivos que já estão na pasta para que eles sejam comparados, porque o Google Drive não costuma deixar outros apps abrirem uma pasta inteira.
+- **Versões:** *Mais > Salvar versão* guarda como a partitura está. Em *Versões* dá para restaurar uma ou deslizar para o lado e apagar.
 - **Teclado:** ⌘Z, ⇧⌘Z, ⌘C, ⌘X, ⌘V, ⌘A, espaço, setas e apagar.
 
 Um compasso com fundo vermelho tem música demais, e com fundo laranja tem música de menos.

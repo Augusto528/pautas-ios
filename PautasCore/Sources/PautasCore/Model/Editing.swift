@@ -61,14 +61,19 @@ extension Score {
 
     /// Move por graus da pauta. A nota passa a seguir a armadura.
     public mutating func moveDiatonic(_ ids: Set<UUID>, by steps: Int, onlyStep: Int? = nil) {
-        for id in ids {
-            guard let l = location(of: id) else { continue }
+        guard steps != 0 else { return }
+        let before = self
+        for l in locations(ids) {
             let key = writtenKey(part: l.part, measure: l.measure)
             var e = self[l]
             for i in e.notes.indices where onlyStep == nil || e.notes[i].pitch.step == onlyStep {
                 var p = Pitch(step: e.notes[i].pitch.step + steps)
                 p.alter = key.alter(letterIndex: p.letterIndex)
-                guard (0...127).contains(p.midi) else { return }
+                // Ou todas se movem, ou nenhuma.
+                guard (0...127).contains(p.midi) else {
+                    self = before
+                    return
+                }
                 e.notes[i].pitch = p
             }
             if onlyStep == nil {
@@ -87,8 +92,9 @@ extension Score {
     }
 
     public mutating func moveChromatic(_ ids: Set<UUID>, by semitones: Int) {
-        for id in ids {
-            guard let l = location(of: id) else { continue }
+        let places = locations(ids)
+        guard places.allSatisfy({ self[$0].notes.allSatisfy { (0...127).contains($0.pitch.midi + semitones) } }) else { return }
+        for l in places {
             let key = writtenKey(part: l.part, measure: l.measure)
             func moved(_ old: Pitch) -> Pitch {
                 semitones % 12 == 0
@@ -96,11 +102,9 @@ extension Score {
                     : Pitch.spelled(midi: old.midi + semitones, key: key)
             }
             for i in self[l].notes.indices {
-                guard (0...127).contains(self[l].notes[i].pitch.midi + semitones) else { return }
                 self[l].notes[i].pitch = moved(self[l].notes[i].pitch)
             }
             for i in (self[l].grace?.notes ?? []).indices { self[l].grace!.notes[i].pitch = moved(self[l].grace!.notes[i].pitch) }
-            self[l].chord = self[l].chord.map { ChordName.map($0, moved) }
         }
         dropBrokenTies()
     }
@@ -114,7 +118,7 @@ extension Score {
 
     /// Liga cada nota selecionada à seguinte de mesma altura. Se tudo já estiver ligado, desliga.
     public mutating func toggleTie(_ ids: Set<UUID>) {
-        let targets = ids.compactMap { id in location(of: id).flatMap { l in next(after: l).map { (l, $0) } } }
+        let targets = locations(ids).compactMap { l in next(after: l).map { (l, $0) } }
         func ties(_ a: Location, _ b: Location) -> [Int] {
             self[a].notes.indices.filter { i in self[b].notes.contains { $0.pitch == self[a].notes[i].pitch } }
         }
@@ -158,7 +162,7 @@ extension Score {
     /// Transforma eventos vizinhos da mesma voz e compasso em uma quiáltera. Falso se não formam um grupo.
     @discardableResult
     public mutating func makeTuplet(_ ids: Set<UUID>, actual: Int) -> Bool {
-        let ls = ids.compactMap(location(of:)).sorted { $0.index < $1.index }
+        let ls = locations(ids)
         guard let first = ls.first, let last = ls.last, last.index - first.index == ls.count - 1,
             ls.allSatisfy({ $0.measure == first.measure && $0.staff == first.staff && $0.voice == first.voice
                 && $0.part == first.part })
@@ -277,7 +281,10 @@ extension Score {
     public mutating func insertMeasures(_ count: Int, at index: Int) {
         guard count > 0 else { return }
         let atEnd = index == measures.count
-        measures.insert(contentsOf: Array(repeating: MeasureInfo(), count: count), at: index)
+        var new = MeasureInfo()
+        // Dentro de uma casa de repetição, o compasso novo também é dela.
+        if index > 0, !atEnd, measures[index - 1].ending == measures[index].ending { new.ending = measures[index].ending }
+        measures.insert(contentsOf: Array(repeating: new, count: count), at: index)
         if atEnd, index > 0, measures[index - 1].barline == .final {
             measures[index - 1].barline = nil
             measures[measures.count - 1].barline = .final
@@ -308,7 +315,7 @@ extension Score {
             // Uma partitura tem sempre ao menos um compasso.
             for p in parts.indices {
                 for s in parts[p].staves.indices {
-                    for m in range { parts[p].staves[s][m].voices = [[], []] }
+                    for m in range { parts[p].staves[s][m] = StaffMeasure(clef: parts[p].staves[s][m].clef) }
                 }
             }
             return
@@ -340,10 +347,21 @@ extension Score {
         dropBrokenTies()
     }
 
+    /// Só os primeiros compassos: miniaturas e prévias não precisam diagramar a obra inteira.
+    public func opening(_ count: Int) -> Score {
+        guard measures.count > count else { return self }
+        var s = self
+        s.deleteMeasures(count...(measures.count - 1))
+        return s
+    }
+
     /// Barra desenhada no meio do compasso: o que está à direita vai para um compasso novo.
     public mutating func splitMeasure(_ measure: Int, atTick tick: Int) {
+        // Antes de inserir: um compasso novo no fim levaria a barra final com ele.
+        let barline = measures[measure].barline
         insertMeasures(1, at: measure + 1)
-        measures[measure + 1].barline = measures[measure].barline
+        measures[measure + 1].barline = barline
+        measures[measure + 1].ending = measures[measure].ending
         measures[measure + 1].repeatEnd = measures[measure].repeatEnd
         measures[measure].barline = nil
         measures[measure].repeatEnd = nil
@@ -450,7 +468,7 @@ extension Score {
         for s in streams {
             overwrite(part: s.p, staff: s.s, voice: s.v, measure: measure, offset: 0, with: s.events)
             // Compassos só de pausas voltam a ser vazios.
-            for m in measure..<measures.count where parts[s.p].staves[s.s][m].voices[s.v].allSatisfy(\.isRest) {
+            for m in measure..<newEnd where parts[s.p].staves[s.s][m].voices[s.v].allSatisfy(\.isRest) {
                 parts[s.p].staves[s.s][m].voices[s.v] = []
             }
         }
@@ -497,6 +515,8 @@ extension Score {
         var part = Part(instrument: instrument, measureCount: measures.count, id: parts[p].id)
         part.volume = parts[p].volume
         part.pan = parts[p].pan
+        part.muted = parts[p].muted
+        part.solo = parts[p].solo
         // Pautas a mais só são descartadas quando vazias, para não perder música.
         for (s, staff) in parts[p].staves.enumerated() {
             if s >= part.staves.count {
@@ -505,6 +525,9 @@ extension Score {
             }
             for m in staff.indices {
                 part.staves[s][m].chords = staff[m].chords
+                // A clave inicial é a do instrumento novo; as mudanças escritas depois ficam.
+                if m > 0 { part.staves[s][m].clef = staff[m].clef }
+                part.staves[s][m].clefs = staff[m].clefs
                 if !old.isPercussion && !instrument.isPercussion {
                     part.staves[s][m].transposeChords(steps: from.steps - to.steps, semitones: from.semitones - to.semitones)
                 }
@@ -527,7 +550,7 @@ extension Score {
 
     /// Copia a seleção como trechos por pauta e voz, com pausas nos vazios.
     public func copy(_ ids: Set<UUID>) -> Clip? {
-        let ls = ids.compactMap(location(of:))
+        let ls = locations(ids)
         guard let firstPart = ls.map({ staffIndex(part: $0.part, staff: $0.staff) }).min() else { return nil }
         var starts = [0]
         for m in measures.indices { starts.append(starts[m] + capacity(at: m)) }
@@ -562,7 +585,7 @@ extension Score {
         let slots = parts.indices.flatMap { p in parts[p].staves.indices.map { (p, $0) } }
         var fresh = Set<UUID>()
         for lane in clip.lanes where base + lane.staff < slots.count {
-            let ids = Dictionary(uniqueKeysWithValues: lane.events.map { ($0.id, UUID()) })
+            let ids = Dictionary(lane.events.map { ($0.id, UUID()) }, uniquingKeysWith: { a, _ in a })
             var tuplets: [UUID: UUID] = [:]
             let events = lane.events.map { e -> Event in
                 var e = e
