@@ -234,7 +234,11 @@ final class Editor {
         if result.leftover.contains(where: strokes.contains) {
             message = "O Pautas guardou como você escreve este sinal, mas não achou a que nota ele pertence. Escreva-o mais perto da nota ou descarte."
         }
-        if score != c.before { lastInk = c }
+        if score != c.before {
+            lastInk = c
+        } else if result.leftover.isEmpty {
+            message = "O Pautas guardou como você escreve este sinal, mas a partitura não mudou: ele já estava ali."
+        }
     }
 
     func discardInk() { pendingInk = [:] }
