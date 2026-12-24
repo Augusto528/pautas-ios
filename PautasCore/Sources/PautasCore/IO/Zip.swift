@@ -86,8 +86,17 @@ public enum Zip {
     }
 
     private static func crc32(_ data: Data) -> Int {
-        let table = (0..<256).map { i in (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xEDB8_8320 ^ c >> 1 : c >> 1 } }
-        return Int(~data.reduce(~UInt32(0)) { table[Int(($0 ^ UInt32($1)) & 255)] ^ $0 >> 8 })
+        let table: [UInt32] = (0..<256).map { (i: UInt32) -> UInt32 in
+            var c = i
+            for _ in 0..<8 { c = c & 1 == 1 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+            return c
+        }
+        var crc = ~UInt32(0)
+        for byte in data {
+            let index = Int((crc ^ UInt32(byte)) & 255)
+            crc = table[index] ^ (crc >> 8)
+        }
+        return Int(~crc)
     }
 
     /// A partitura dentro de um `.mxl`.

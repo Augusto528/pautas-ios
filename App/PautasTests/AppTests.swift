@@ -111,8 +111,14 @@ import UIKit
         let (page, system, box) = try #require(e.layout.locate(measure: 1))
         let (sp, top) = (e.layout.space, e.layout.pages[page].systems[system].staves[0].top)
         let x = (box.contentX + box.x1) / 2
-        let head = InkStroke((0...30).map { i in CGPoint(x: x + cos(Double(i) / 4) * 0.6 * sp, y: top + 2 * sp + sin(Double(i) / 4) * 0.4 * sp) })
-        let stem = InkStroke((0...20).map { CGPoint(x: x + 0.6 * sp, y: top + 2 * sp - Double($0) * 0.17 * sp) })
+        let middle = top + 2 * sp
+        let head = InkStroke((0...30).map { (i: Int) -> CGPoint in
+            let a = Double(i) / 4
+            return CGPoint(x: x + cos(a) * 0.6 * sp, y: middle + sin(a) * 0.4 * sp)
+        })
+        let stem = InkStroke((0...20).map { (i: Int) -> CGPoint in
+            CGPoint(x: x + 0.6 * sp, y: middle - Double(i) * 0.17 * sp)
+        })
         let before = e.score
         e.write([head, stem], page: page)
         let c = try #require(e.correction)
