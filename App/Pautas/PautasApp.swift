@@ -3,9 +3,11 @@ import SwiftUI
 
 @main
 struct PautasApp: App {
-    init() { Style.apply() }
-
     var body: some Scene {
-        WindowGroup { LibraryView(store: ProjectStore(root: .documentsDirectory)) }
+        WindowGroup {
+            // Aqui e não no init: antes de o app subir, o sistema perderia a cor de destaque.
+            let _ = Style.apply()
+            LibraryView(store: ProjectStore(root: .documentsDirectory)).tint(Color("AccentColor"))
+        }
     }
 }

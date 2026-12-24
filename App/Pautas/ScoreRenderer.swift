@@ -7,7 +7,7 @@ enum ScoreRenderer {
         var events: Set<UUID> = []
         /// Quando só uma cabeça do acorde está selecionada.
         var step: Int?
-        var color: UIColor = .tintColor
+        var color = UIColor(named: "Selecao") ?? .tintColor
     }
 
     static func draw(_ page: PageLayout, space: CGFloat, in ctx: CGContext, clip: CGRect? = nil, highlight: Highlight = Highlight()) {

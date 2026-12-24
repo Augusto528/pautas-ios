@@ -2,20 +2,7 @@ import PautasCore
 import PencilKit
 import SwiftUI
 
-/// Entrada da área de treino, separada das partituras.
-struct TrainingButton: View {
-    /// Cor do botão, sem passar para a tela que ele abre.
-    var tint: Color?
-    @State private var showing = false
-
-    var body: some View {
-        Button("Treinar com minha letra", systemImage: "pencil.and.scribble") { showing = true }
-            .tint(tint)
-            .labelStyle(.titleAndIcon)
-            .fullScreenCover(isPresented: $showing) { TrainingView() }
-    }
-}
-
+/// Área de treino, separada das partituras.
 struct TrainingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var practice: Practice?

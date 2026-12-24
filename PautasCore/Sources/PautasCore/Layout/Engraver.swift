@@ -168,7 +168,7 @@ struct Engraver {
 
     /// Espaço que letra e cifra pedem, para as sílabas não se encostarem.
     private func textExtent(_ e: Event) -> (left: CGFloat, right: CGFloat) {
-        let widest = (e.lyrics ?? []).map { textWidth($0, Self.lyricSize) }.max() ?? 0
+        let widest = (e.lyrics ?? []).map { textWidth($0, Self.lyricSize) + ($0.hasSuffix("-") ? 0.6 * sp : 0) }.max() ?? 0
         let chord = e.chord.map { textWidth($0, Self.chordSize) } ?? 0
         let half = headWidth / 2 * sp
         return (max(0, widest / 2 - half), max(widest == 0 ? 0 : widest / 2 + half, chord))

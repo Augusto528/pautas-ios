@@ -64,6 +64,7 @@ private struct FolderView: View {
     @State private var entries: [ProjectStore.Entry] = []
     @State private var creating = false
     @State private var importing = false
+    @State private var training = false
     @State private var namingFolder = false
     @State private var renaming: ProjectStore.Entry?
     @State private var deleting: ProjectStore.Entry?
@@ -75,7 +76,8 @@ private struct FolderView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if isRoot { Stage(store: store, latest: latest, open: open) { creating = true } }
+            // Sempre escuro, para ter a mesma cor da barra de cima.
+            if isRoot { Stage(store: store, latest: latest, open: open) { creating = true }.environment(\.colorScheme, .dark) }
             shelf
         }
         .background(Color("Mesa"))
@@ -86,7 +88,15 @@ private struct FolderView: View {
         .toolbarBackground(isRoot ? AnyShapeStyle(Color("Palco")) : AnyShapeStyle(.bar), for: .navigationBar)
         .toolbarBackground(isRoot ? .visible : .automatic, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { TrainingButton(tint: isRoot ? .white : nil) }
+            ToolbarItem(placement: .topBarLeading) {
+                Button { training = true } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "pencil.and.scribble")
+                        Text("Treinar com minha letra").fixedSize()
+                    }
+                }
+                .tint(isRoot ? .white : nil)
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Nova pasta", systemImage: "folder.badge.plus") {
                     name = ""
@@ -126,6 +136,7 @@ private struct FolderView: View {
                 attempt { open(try store.create(score, in: folder)) }
             }
         }
+        .fullScreenCover(isPresented: $training) { TrainingView() }
         .sheet(item: $moving) { entry in
             FolderPicker(store: store) { target in attempt { try store.move(entry.url, to: target) } }
         }
@@ -313,16 +324,16 @@ private struct Stage: View {
 
     /// A pauta atravessa a tela e some na margem direita.
     private var staff: some View {
-        ZStack(alignment: .leading) {
+        // A imagem é mais larga que a tela, então fica por cima e não conta na largura.
+        Color.clear.frame(height: 170).overlay(alignment: .leading) {
             if let music {
-                Image(uiImage: music.image).fixedSize().opacity(0.92).transition(.opacity)
+                Image(uiImage: music.image).opacity(0.92)
             } else {
                 VStack(spacing: 9.6) { ForEach(0..<5, id: \.self) { _ in Rectangle().frame(height: 1.4) } }.opacity(0.5)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 190, alignment: .leading)
-        .padding(.leading, 32)
         .clipped()
+        .padding(.leading, 32)
         .mask { LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing) }
         .accessibilityHidden(true)
     }

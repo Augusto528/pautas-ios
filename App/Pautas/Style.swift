@@ -19,6 +19,7 @@ enum Style {
             let d = UIFont.systemFont(ofSize: base.pointSize, weight: weight).fontDescriptor
             return UIFont(descriptor: d.withDesign(.serif) ?? d, size: base.pointSize)
         }
+        UIWindow.appearance().tintColor = UIColor(named: "AccentColor")
         UINavigationBar.appearance().largeTitleTextAttributes = [.font: serif(.largeTitle, .semibold)]
         UINavigationBar.appearance().titleTextAttributes = [.font: serif(.headline, .semibold)]
     }

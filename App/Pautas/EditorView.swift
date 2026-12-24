@@ -410,6 +410,8 @@ private struct NotationBar: View {
                 row
                 ScrollView(.horizontal) { row }.scrollIndicators(.hidden).clipShape(.rect(cornerRadius: 18))
             }
+            // Os menus ficam na mesma cor dos botões.
+            .tint(.primary)
             .floatingBar()
             .padding(.horizontal, 16)
             .padding(.bottom, 10)

@@ -78,8 +78,8 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         playheadView.backgroundColor = UIColor(named: "Latao")
         playheadView.layer.cornerRadius = 1.2
         playheadView.isHidden = true
-        cursorView.backgroundColor = UIColor.tintColor.withAlphaComponent(0.35)
-        marquee.backgroundColor = UIColor.tintColor.withAlphaComponent(0.12)
+        cursorView.backgroundColor = UIColor(named: "Selecao")?.withAlphaComponent(0.35)
+        marquee.backgroundColor = UIColor(named: "Selecao")?.withAlphaComponent(0.12)
         marquee.layer.borderWidth = 1
         marquee.isHidden = true
         for v in [cursorView, playheadView, marquee] {
@@ -347,7 +347,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
             marquee.isHidden = false
             marquee.frame = CGRect(origin: p, size: .zero)
         case .changed:
-            marquee.layer.borderColor = tintColor.cgColor
+            marquee.layer.borderColor = UIColor(named: "Selecao")?.cgColor
             marquee.frame = CGRect(x: min(p.x, dragStart.x), y: min(p.y, dragStart.y), width: abs(p.x - dragStart.x), height: abs(p.y - dragStart.y))
         case .ended:
             marquee.isHidden = true
@@ -415,7 +415,7 @@ private final class PageView: UIView {
     func set(page: PageLayout, space: CGFloat, selection: Set<UUID>, step: Int?, ink: [InkStroke]) {
         self.page = page
         self.space = space
-        highlight = ScoreRenderer.Highlight(events: selection, step: step, color: tintColor)
+        highlight = ScoreRenderer.Highlight(events: selection, step: step)
         self.ink = ink
         setNeedsDisplay()
     }
