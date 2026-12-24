@@ -1,15 +1,14 @@
-Pautas 1.0 para iPad (iPadOS 18 ou mais novo).
+Pautas 1.1 para iPad (iPadOS 18 ou mais novo).
 
 **Como instalar pelo Windows:** siga o passo a passo do [README](https://github.com/Augusto528/pautas-ios#instalar-pelo-windows-sem-mac). O arquivo `Pautas.ipa` não é assinado; o Sideloadly assina com o seu Apple ID. Com conta gratuita, é preciso renovar a cada 7 dias.
 
-**Novidades:**
+**Novidades da 1.1:**
 
-- **Reconheci errado?** Logo depois de escrever, marque os traços e diga o que eram. A nota certa entra no lugar e o app aprende a sua letra.
-- **Cifras tocam** ao piano na reprodução e no WAV. **Transpor partitura** muda notas, armaduras e cifras.
-- **Repetições e finais:** segno, coda, *Fine*, D.C. e D.S., além de repetições e casas.
-- **Contagem** antes de tocar, e tocar ou repetir só o trecho selecionado.
-- **Compartilhar** ganhou botão próprio na barra: PDF, MusicXML, MIDI e WAV.
-- **Entre aparelhos:** leve todas as partituras em um arquivo só, do iPad para o Android ou de volta, e importe as amostras da sua letra.
+- **Compasso com espaço:** enquanto faltar tempo no compasso, fica livre o lugar para escrever o resto, mesmo em semicolcheias. Uma figura que passe um pouco da barra volta para o compasso certo. No botão da régua dá para abrir mais espaço.
+- **Escrita miúda:** figuras com metade do tamanho da pauta agora são lidas.
+- **Cifras sem limite:** quantas quiser por compasso, na ordem em que foram escritas.
+- **Pasta compartilhada:** envie várias partituras para uma pasta, como uma do Google Drive, e importe quantas quiser em outro aparelho.
+- **Partituras repetidas:** ao enviar e ao importar, o Pautas mostra as repetidas e pergunta se deve pular, substituir ou manter as duas.
 
 **Verificado:** os testes automáticos da parte musical (edição, diagramação, reconhecimento com traços simulados, MIDI e MusicXML). No simulador de iPad: som de todos os instrumentos, exportação em WAV e PDF, conversão de um traço do PencilKit em nota e a aparência da partitura, a seleção, a reprodução com o cursor e o envio do PDF pela tela.
 

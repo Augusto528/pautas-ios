@@ -144,6 +144,33 @@ import UIKit
         #expect(throws: (any Error).self) { try b.importSamples(Data("{}".utf8)) }
     }
 
+    /// Nada é gravado antes da resposta. Uma pasta vale pelos arquivos dela.
+    @Test func arrivingAsksBeforeWriting() async throws {
+        let e = try editor(score())
+        let reception = Reception(store: e.store)
+        var opened: [URL] = []
+        reception.open = { opened.append($0) }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var s = e.score
+        s.transpose(semitones: 2)
+        try MusicXML.export(s).write(to: folder.appending(path: "Teste.musicxml"))
+        try Data("x".utf8).write(to: folder.appending(path: "foto.png"))
+        reception.take([folder], into: e.store.root)
+        for _ in 0..<100 where reception.match == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let m = try #require(reception.match)
+        #expect(m.twins.values.map(\.same) == [false] && opened.isEmpty)
+        // Sem resposta, nada muda.
+        reception.answered(m)
+        #expect(try e.store.library().count == 1)
+        reception.choices = m.twins.mapValues { _ in .replace }
+        reception.answered(m)
+        #expect(opened.map(\.lastPathComponent) == [e.url.lastPathComponent])
+        let new = try e.store.load(e.url)
+        #expect(new.parts[0].staves[0][0].voices[0].map { $0.notes.map(\.pitch) } == s.parts[0].staves[0][0].voices[0].map { $0.notes.map(\.pitch) })
+        #expect(try e.store.library().count == 1 && e.store.versions(of: new).count == 1)
+    }
+
     /// Escrever texto antes não pode deslocar os símbolos musicais.
     @Test func glyphsStayInPlaceAfterText() throws {
         let layout = ScoreLayout(score())

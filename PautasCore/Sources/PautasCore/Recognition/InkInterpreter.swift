@@ -566,7 +566,7 @@ private struct StaffJob {
 
     /// Cada cifra vale a partir da nota embaixo dela, ou do tempo mais próximo onde não há nota.
     private mutating func placeChords(_ chords: [WrittenChord], _ ids: [UUID: UUID]) {
-        var taken: [Int: Set<Int>] = [:]
+        var taken: [Int: [Int: CGFloat]] = [:]
         for c in chords.sorted(by: { $0.x < $1.x }) {
             if let (m, tick) = c.place {
                 result.score.setChord(c.text, part: part, staff: staff, measure: m, tick: tick)
@@ -595,13 +595,29 @@ private struct StaffJob {
                 let (a, z) = (marks[i - 1], marks[i])
                 return a.value + (z.value - a.value) * CGFloat(t - a.key) / CGFloat(z.key - a.key)
             }
-            let options = onsets.union(stride(from: 0, to: capacity, by: beat)).subtracting(taken[b.index] ?? [])
-            guard let tick = options.min(by: { p, q in
-                // Na dúvida, em cima da nota.
-                let (dp, dq) = (abs(x(p) - c.x) + (onsets.contains(p) ? 0 : 0.6), abs(x(q) - c.x) + (onsets.contains(q) ? 0 : 0.6))
-                return (dp, p) < (dq, q)
-            }) else { continue }
-            taken[b.index, default: []].insert(tick)
+            // As cifras do compasso seguem a ordem em que aparecem no papel, sem limite de quantas cabem.
+            let written = taken[b.index] ?? [:]
+            var others = written
+            for old in measure.chords ?? [] where others[old.tick] == nil { others[old.tick] = x(old.tick) }
+            // Por cima de uma que já existia, toma o lugar dela.
+            var tick = others.filter { written[$0.key] == nil && abs($0.value - c.x) < 1.2 }.min { abs($0.value - c.x) < abs($1.value - c.x) }?.key
+            if tick == nil {
+                let after = others.filter { $0.value <= c.x }.keys.max() ?? -1
+                let before = others.filter { $0.value > c.x }.keys.min() ?? capacity
+                var options = onsets.union(stride(from: 0, to: capacity, by: beat)).filter { $0 > after && $0 < before }
+                var step = beat
+                while options.isEmpty, step > 1 {
+                    step /= 2
+                    options = Set(stride(from: 0, to: capacity, by: step)).filter { $0 > after && $0 < before }
+                }
+                tick = options.min(by: { p, q in
+                    // Na dúvida, em cima da nota.
+                    let (dp, dq) = (abs(x(p) - c.x) + (onsets.contains(p) ? 0 : 0.6), abs(x(q) - c.x) + (onsets.contains(q) ? 0 : 0.6))
+                    return (dp, p) < (dq, q)
+                })
+            }
+            guard let tick else { continue }
+            taken[b.index, default: [:]][tick] = c.x
             result.score.setChord(c.text, part: part, staff: staff, measure: b.index, tick: tick)
         }
     }
@@ -789,6 +805,18 @@ private struct StaffJob {
         f(&items[i].event)
     }
 
+    /// Figura que passou um pouco da barra por falta de espaço: volta para o compasso anterior, se ainda couber nele.
+    private func overflowed(_ item: Item, ticks: Int) -> Int? {
+        guard let i = boxes.firstIndex(where: { $0.index == item.measure }), i > 0 else { return nil }
+        let past = item.x - boxes[i].x0
+        let m = boxes[i - 1].index
+        let used = result.score.parts[part].staves[staff][m].voices[voice].reduce(0) { $0 + $1.ticks }
+        guard past < 3, used > 0, used + ticks <= result.score.capacity(at: m) else { return nil }
+        // Quase em cima da barra, ou logo depois de outra figura escrita agora do lado de lá.
+        let previous = items.filter { $0.isNew && $0.x < item.x }.max { $0.x < $1.x }
+        return past < 0.9 || (previous?.measure == m && item.x - previous!.x < 3.4) ? m : nil
+    }
+
     /// Grava tudo na partitura. Devolve o id final de cada item, já que uma nota nova pode ter entrado em um acorde.
     private mutating func commit() -> [UUID: UUID] {
         var ids: [UUID: UUID] = [:]
@@ -820,11 +848,22 @@ private struct StaffJob {
             }
             e.duration.dots = min(2, item.dots)
 
+            var item = item
+            if let m = overflowed(item, ticks: e.ticks) {
+                item.measure = m
+                if let k = items.firstIndex(where: { $0.id == item.id }) { items[k].measure = m }
+            }
             var list = result.score.parts[part].staves[staff][item.measure].voices[voice]
             // Posição na página de cada evento já no compasso.
             func x(_ id: UUID) -> CGFloat { items.first { $0.id == id || ids[$0.id] == id }?.x ?? 0 }
             var target = e.id
-            if let k = list.firstIndex(where: { abs(x($0.id) - item.x) < 1 }) {
+            // Duas hastes escritas agora, mesmo bem juntas, são duas notas.
+            func near(_ id: UUID) -> Bool {
+                let other = items.first { $0.id == id || ids[$0.id] == id }
+                let apart = item.stem != nil && other?.isNew == true && other?.stem != nil
+                return abs(x(id) - item.x) < (apart ? 0.5 : 1)
+            }
+            if let k = list.firstIndex(where: { near($0.id) }) {
                 if list[k].isRest {
                     // Nota sobre pausa ocupa o lugar dela.
                     var room = list[k].ticks

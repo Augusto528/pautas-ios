@@ -104,6 +104,9 @@ struct MeasureView: View {
                     Button("Inserir compasso antes") { editor.edit { $0.insertMeasures(1, at: m) } }
                     Button("Inserir compasso depois") { editor.edit { $0.insertMeasures(1, at: m + 1) } }
                     Button("Acrescentar 8 no fim") { editor.edit { $0.appendMeasures(8) } }
+                    Stepper(
+                        "Largura extra para escrever: \(Int(info.extraSpace ?? 0))",
+                        value: .init(get: { info.extraSpace ?? 0 }, set: { v in editor.edit { $0.measures[m].extraSpace = v == 0 ? nil : v } }), in: 0...40, step: 4)
                     Button("Apagar compasso", role: .destructive) { editor.edit { $0.deleteMeasures(m...m) } }
                 }
                 Section("Fórmula e armadura") {

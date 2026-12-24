@@ -25,6 +25,8 @@ struct InkClassifier: Sendable {
 
     private let net: SymbolNet
     private let hollowBias: CGFloat
+    /// Quanto os traços foram ampliados antes de classificar.
+    private var zoom: CGFloat = 1
 
     init(_ profile: InkProfile = InkProfile()) {
         templates = InkTemplates.builtIn.map { ($0.symbol, PointCloud($0.strokes), false) } + profile.templates.map { ($0.symbol, PointCloud($0.strokes), true) }
@@ -45,8 +47,46 @@ struct InkClassifier: Sendable {
     private static let largestHead = CGSize(width: 2.9, height: 2.3)
 
     func classify(_ strokes: [InkStroke], allowDigitsOnStaff: Bool = true) -> (units: [InkUnit], unknown: [Int]) {
+        let normal = divide(strokes, allowDigitsOnStaff: allowDigitsOnStaff)
+        guard let (k, sure) = enlargement(strokes) else { return (normal.units, normal.unknown) }
+        // As medidas da leitura supõem figuras do tamanho da pauta: quem escreve miúdo é lido ampliado.
+        var near = self
+        near.zoom = k
+        let large = near.divide(strokes.map { $0.mapped { CGPoint(x: $0.x * k, y: $0.y * k) } }, allowDigitsOnStaff: allowDigitsOnStaff)
+        guard large.cost < normal.cost + (sure ? 0.1 * CGFloat(strokes.count) : -0.4) else { return (normal.units, normal.unknown) }
+        return (large.units.map { u in InkUnit(u.symbol, u.strokes.map { $0.mapped { CGPoint(x: $0.x / k, y: $0.y / k) } }, sources: u.sources) }, large.unknown)
+    }
+
+    /// Quanto ampliar, julgando pelas notas: uma volta pequena na ponta de um risco em pé e curto.
+    private func enlargement(_ strokes: [InkStroke]) -> (scale: CGFloat, sure: Bool)? {
+        var sizes: [CGFloat] = []
+        for s in strokes {
+            let b = s.bounds
+            guard b.height > 0.8, b.height < 2.8, b.width < 0.4 * b.height, s.straightness > 0.93 else { continue }
+            for h in strokes {
+                let c = h.bounds
+                guard c.width > 0.25, c.width < 1, c.height < 0.9, h.length / (c.width + c.height) > 1.15, b.midX > c.minX - 0.3, b.midX < c.maxX + 0.3,
+                    min(abs(c.midY - b.minY), abs(c.midY - b.maxY)) < 0.3 * b.height
+                else { continue }
+                sizes.append((b.height / 3.4 + c.width / 1.2) / 2)
+            }
+        }
+        let sure = !sizes.isEmpty
+        if !sure {
+            // Nota de um traço só: ampliado vira nota. Uma pausa também pode parecer uma, então a vantagem precisa ser clara.
+            for s in strokes where s.bounds.height > 0.8 && s.bounds.height < 2.8 && composite(s, []) == nil {
+                let k = 3.8 / s.bounds.height
+                if composite(s.mapped { CGPoint(x: $0.x * k, y: $0.y * k) }, []) != nil { sizes.append(1 / k) }
+            }
+        }
+        guard !sizes.isEmpty else { return nil }
+        let size = sizes.sorted()[sizes.count / 2]
+        return size < 0.8 ? (min(3.5, 1 / size), sure) : nil
+    }
+
+    private func divide(_ strokes: [InkStroke], allowDigitsOnStaff: Bool) -> (units: [InkUnit], unknown: [Int], cost: CGFloat) {
         let n = strokes.count
-        guard n > 0 else { return ([], []) }
+        guard n > 0 else { return ([], [], 0) }
         var best = Array(repeating: CGFloat.infinity, count: n + 1)
         var choice = Array(repeating: (start: 0, units: [InkUnit]?.none), count: n + 1)
         best[0] = 0
@@ -76,7 +116,7 @@ struct InkClassifier: Sendable {
             if let u = c.units { units.insert(contentsOf: u, at: 0) } else { unknown.append(contentsOf: c.start..<end) }
             end = c.start
         }
-        return (units, unknown)
+        return (units, unknown, best[n])
     }
 
     /// Traços de um mesmo símbolo ficam próximos.
@@ -181,7 +221,8 @@ struct InkClassifier: Sendable {
 
     /// Onde cada símbolo pode aparecer em relação à pauta.
     private func fits(_ symbol: InkSymbol, _ b: CGRect, _ count: Int, digits: Bool) -> Bool {
-        let offStaff = b.midY > 4.4 || b.midY < -0.6
+        let y = b.midY / zoom
+        let offStaff = y > 4.4 || y < -0.6
         if symbol.chordOnly { return false }
         if symbol.letter != nil { return offStaff }
         if symbol == .digit1 { return !offStaff && digits }
@@ -191,8 +232,8 @@ struct InkClassifier: Sendable {
         case .barRest: return !offStaff && b.height < 0.95
         case .commonTime, .cutTime: return !offStaff
         case .time22, .time24, .time34, .time44, .time38, .time68, .time98, .time128: return !offStaff && b.height > 2.5
-        case .accent: return b.width < 2.4 && (b.midY <= 0.8 || b.midY >= 3.2)
-        case .marcato, .upBow, .downBow, .fermata, .trill: return b.midY <= 0.8 || b.midY >= 3.2
+        case .accent: return b.width < 2.4 && (y <= 0.8 || y >= 3.2)
+        case .marcato, .upBow, .downBow, .fermata, .trill: return y <= 0.8 || y >= 3.2
         case .filledHead, .openHead: return b.width < Self.largestHead.width && b.height < Self.largestHead.height
         case .flag: return count == 1
         case .flat: return count < 3 && b.height < 3.4

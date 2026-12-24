@@ -185,6 +185,8 @@ public struct MeasureInfo: Codable, Hashable, Sendable {
     public var landmarks: [Landmark]?
     /// Duração real quando difere da fórmula: anacruse ou compasso dividido.
     public var length: Int?
+    /// Largura que a pessoa acrescentou ao compasso, em espaços de pauta.
+    public var extraSpace: Double?
 
     public init() {}
 
