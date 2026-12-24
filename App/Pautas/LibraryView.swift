@@ -7,21 +7,34 @@ struct LibraryView: View {
     @State private var path: [URL] = []
     @State private var open: Editor?
     @State private var message: String?
+    @State private var reception: Reception
+
+    init(store: ProjectStore) {
+        self.store = store
+        _reception = State(initialValue: Reception(store: store))
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
-            FolderView(store: store, folder: store.root, title: "Pautas", open: openProject)
-                .navigationDestination(for: URL.self) { FolderView(store: store, folder: $0, title: $0.lastPathComponent, open: openProject) }
+            FolderView(store: store, folder: store.root, title: "Pautas", reception: reception, open: openProject)
+                .navigationDestination(for: URL.self) { FolderView(store: store, folder: $0, title: $0.lastPathComponent, reception: reception, open: openProject) }
         }
-        .fullScreenCover(item: $open) { EditorView(editor: $0) }
-        .onOpenURL { url in
-            do { openProject(try Importer.importFile(url, into: store.root, store: store).url) } catch { message = error.localizedDescription }
+        .modifier(Receiving(reception: reception, active: open == nil))
+        .fullScreenCover(item: $open) { EditorView(editor: $0).modifier(Receiving(reception: reception)) }
+        .onOpenURL { reception.take([$0], into: store.root) }
+        .onAppear {
+            reception.open = openProject
+            // O que ainda não foi gravado precisa entrar na comparação.
+            reception.prepare = { open?.close() }
         }
         .alert("Não foi possível abrir", isPresented: .init(get: { message != nil }, set: { if !$0 { message = nil } })) {} message: { Text(message ?? "") }
         #if DEBUG
             .task {
                 // Usado pelos testes de interface e pelas capturas de tela da integração contínua.
-                if ProcessInfo.processInfo.arguments.contains("-demo"), open == nil, let url = try? Demo.create(in: store) { openProject(url) }
+                if ProcessInfo.processInfo.arguments.contains("-demo"), open == nil, let url = try? Demo.create(in: store) {
+                    openProject(url)
+                    if ProcessInfo.processInfo.arguments.contains("-chegada"), let files = try? Demo.arrival(store.load(url)) { reception.take(files, into: store.root) }
+                }
             }
         #endif
     }
@@ -33,37 +46,17 @@ struct LibraryView: View {
 
 extension Editor: Identifiable {}
 
-enum Importer {
-    static let types: [UTType] = [.init(filenameExtension: "pautas"), .init(filenameExtension: "musicxml"), .init(filenameExtension: "mxl"), .xml, .midi, .zip].compactMap { $0 }
-
-    /// Traz um arquivo externo para a biblioteca, sem alterar o original.
-    static func importFile(_ url: URL, into folder: URL, store: ProjectStore) throws -> (url: URL, warnings: [String]) {
-        // Já está na biblioteca: abre no lugar.
-        if url.pathExtension == ProjectStore.fileExtension, url.standardizedFileURL.path.hasPrefix(store.root.standardizedFileURL.path) { return (url, []) }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let title = url.deletingPathExtension().lastPathComponent
-        let imported: Imported
-        switch url.pathExtension.lowercased() {
-        case ProjectStore.fileExtension: imported = Imported(score: try store.load(url), warnings: [])
-        case "mid", "midi": imported = try MIDIFile.importScore(Data(contentsOf: url), title: title)
-        case "mxl": imported = try MusicXML.importScore(Zip.score(Data(contentsOf: url)), fallbackTitle: title)
-        default: imported = try MusicXML.importScore(Data(contentsOf: url), fallbackTitle: title)
-        }
-        try imported.score.validate()
-        return (try store.create(imported.score, in: folder), imported.warnings)
-    }
-}
-
 private struct FolderView: View {
     let store: ProjectStore
     let folder: URL
     let title: String
+    let reception: Reception
     let open: (URL) -> Void
 
     @State private var entries: [ProjectStore.Entry] = []
     @State private var creating = false
     @State private var importing = false
+    @State private var sending = false
     @State private var leaving: ExportItem?
     @State private var training = false
     @State private var namingFolder = false
@@ -106,11 +99,14 @@ private struct FolderView: View {
                 .tint(isRoot ? .white : nil)
                 Button("Importar", systemImage: "square.and.arrow.down") { importing = true }.tint(isRoot ? .white : nil)
                 if isRoot, !entries.isEmpty {
-                    Button("Levar todas para outro aparelho", systemImage: "square.and.arrow.up.on.square") {
-                        attempt {
-                            let url = URL.temporaryDirectory.appending(path: "pautas-biblioteca.zip")
-                            try store.exportAll().write(to: url)
-                            leaving = ExportItem(urls: [url])
+                    Menu("Enviar", systemImage: "square.and.arrow.up.on.square") {
+                        Button("Escolher partituras", systemImage: "checklist") { sending = true }
+                        Button("Todas em um arquivo ZIP", systemImage: "doc.zipper") {
+                            attempt {
+                                let url = URL.temporaryDirectory.appending(path: "pautas-biblioteca.zip")
+                                try store.exportAll().write(to: url)
+                                leaving = ExportItem(urls: [url])
+                            }
                         }
                     }
                     .tint(.white)
@@ -152,14 +148,10 @@ private struct FolderView: View {
         .sheet(item: $moving) { entry in
             FolderPicker(store: store) { target in attempt { try store.move(entry.url, to: target) } }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: Importer.types) { result in
-            attempt {
-                let url = try result.get()
-                if url.pathExtension.lowercased() == "zip" { return try unpack(url) }
-                let r = try Importer.importFile(url, into: folder, store: store)
-                if r.warnings.isEmpty { open(r.url) } else { notice = ("Importada com ressalvas", r.warnings.joined(separator: "\n")) }
-            }
+        .fileImporter(isPresented: $importing, allowedContentTypes: Importer.types, allowsMultipleSelection: true) { result in
+            attempt { reception.take(try result.get(), into: folder) }
         }
+        .sheet(isPresented: $sending) { SendView(store: store) }
         .alert("Nova pasta", isPresented: $namingFolder) {
             TextField("Nome", text: $name)
             Button("Criar") { attempt { try store.createFolder(name, in: folder) } }
@@ -202,17 +194,6 @@ private struct FolderView: View {
         if !entry.isFolder { Button("Duplicar", systemImage: "plus.square.on.square") { attempt { _ = try store.duplicate(entry.url) } } }
         Button("Mover", systemImage: "folder") { moving = entry }
         Button("Apagar", systemImage: "trash", role: .destructive) { deleting = entry }
-    }
-
-    /// Biblioteca trazida de outro aparelho.
-    private func unpack(_ url: URL) throws {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let r = try store.importAll(Data(contentsOf: url), into: folder)
-        var lines = [r.added == 1 ? "1 partitura acrescentada." : "\(r.added) partituras acrescentadas."]
-        if r.repeated > 0 { lines.append(r.repeated == 1 ? "1 já estava aqui, igual." : "\(r.repeated) já estavam aqui, iguais.") }
-        if !r.failed.isEmpty { lines.append("Não foi possível ler: " + r.failed.joined(separator: ", ") + ".") }
-        notice = ("Importação concluída", lines.joined(separator: "\n"))
     }
 
     private func reload() { entries = (try? store.entries(in: folder)) ?? [] }
@@ -543,6 +524,22 @@ struct InstrumentMenu: View {
             s.parts[0].staves[0][0].voices[0][0].dynamic = .mf
             for e in try store.entries(in: store.root) where e.name.hasPrefix("Demonstração") { try FileManager.default.removeItem(at: e.url) }
             return try store.create(s, in: store.root)
+        }
+
+        /// Três arquivos: a mesma música, outra com o mesmo título e uma nova.
+        static func arrival(_ s: Score) throws -> [URL] {
+            let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var other = s
+            other.transpose(semitones: 2)
+            var new = other
+            new.title = "Demonstração nova"
+            new.transpose(semitones: 1)
+            return try [("a", s), ("b", other), ("c", new)].map { name, score in
+                let url = folder.appending(path: name + ".musicxml")
+                try MusicXML.export(score).write(to: url)
+                return url
+            }
         }
     }
 #endif

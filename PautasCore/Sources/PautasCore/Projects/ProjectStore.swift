@@ -45,10 +45,12 @@ public struct ProjectStore: Sendable {
         return [root] + (all?.compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true } ?? [])
     }
 
-    public func load(_ url: URL) throws -> Score {
+    public func load(_ url: URL) throws -> Score { try Self.decode(Data(contentsOf: url)) }
+
+    static func decode(_ data: Data) throws -> Score {
         var score: Score
         do {
-            score = try JSONDecoder().decode(Score.self, from: Data(contentsOf: url))
+            score = try JSONDecoder().decode(Score.self, from: data)
         } catch is DecodingError {
             throw ImportError.invalid("O projeto está danificado e não pôde ser aberto.")
         }
@@ -108,41 +110,6 @@ public struct ProjectStore: Sendable {
         return Zip.archive(files)
     }
 
-    public struct Arrival: Equatable, Sendable {
-        public var added = 0
-        /// Já estavam aqui, iguais.
-        public var repeated = 0
-        public var failed: [String] = []
-    }
-
-    /// Acrescenta as partituras de um ZIP. Nenhuma das que já existem é alterada.
-    public func importAll(_ data: Data, into folder: URL) throws -> Arrival {
-        var out = Arrival()
-        for f in try Zip.files(data) {
-            let path = f.name.split(separator: "/").map(String.init)
-            guard let file = path.last, !f.name.hasSuffix("/"), !path.contains(where: { $0.hasPrefix(".") || $0 == "__MACOSX" }),
-                let dot = file.lastIndex(of: "."), ["musicxml", "xml", "mxl"].contains(file[dot...].dropFirst().lowercased())
-            else { continue }
-            let name = String(file[..<dot])
-            do {
-                var xml = try f.data()
-                if file.lowercased().hasSuffix(".mxl") { xml = try Zip.score(xml) }
-                let target = path.dropLast().reduce(folder) { $0.appendingPathComponent(Self.clean($1), isDirectory: true) }
-                let twin = target.appendingPathComponent(Self.clean(name)).appendingPathExtension(Self.fileExtension)
-                if let old = try? load(twin), MusicXML.export(old) == xml {
-                    out.repeated += 1
-                    continue
-                }
-                let score = try MusicXML.importScore(xml, fallbackTitle: name).score
-                try score.validate()
-                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-                _ = try create(score, in: target, name: name)
-                out.added += 1
-            } catch { out.failed.append(name) }
-        }
-        return out
-    }
-
     // MARK: Versões
 
     private func versionsURL(_ score: Score) -> URL? {
@@ -168,7 +135,7 @@ public struct ProjectStore: Sendable {
 
     // MARK: Nomes
 
-    private static func clean(_ name: String) -> String {
+    static func clean(_ name: String) -> String {
         let cleaned = name.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|\n\r\0")).joined(separator: "-")
             .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
         return cleaned.isEmpty ? "Sem título" : String(cleaned.prefix(100))

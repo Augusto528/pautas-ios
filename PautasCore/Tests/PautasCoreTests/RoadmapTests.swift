@@ -172,18 +172,76 @@ import Testing
         var s = violin([[n("C", 5)], []])
         s.title = "Canção"
         s.setChord("Am7", part: 0, staff: 0, measure: 1, tick: 0)
+        var other = violin([[n("G", 5), n("E", 5)]])
+        other.title = "Valsa"
         _ = try a.create(s, in: a.root)
         try a.createFolder("Coral São José", in: a.root)
-        _ = try a.create(s, in: a.root.appendingPathComponent("Coral São José"))
+        _ = try a.create(other, in: a.root.appendingPathComponent("Coral São José"))
         let zip = try a.exportAll()
-        #expect(try Set(Zip.files(zip).map(\.name)) == ["Canção.musicxml", "Coral São José/Canção.musicxml"])
-        #expect(try b.importAll(zip, into: b.root) == .init(added: 2))
-        let back = try b.load(b.root.appendingPathComponent("Coral São José/Canção.pautas"))
-        #expect(back.shape == s.shape && back.parts[0].staves[0][1].chords == s.parts[0].staves[0][1].chords)
-        #expect(try b.importAll(zip, into: b.root) == .init(added: 0, repeated: 2))
+        #expect(try Set(Zip.files(zip).map(\.name)) == ["Canção.musicxml", "Coral São José/Valsa.musicxml"])
+        func arrive(_ data: Data, _ choice: ScoreMatch.Choice? = nil) throws -> (ScoreMatch, ProjectStore.Arrival, [String]) {
+            let r = try TravelingScore.read("x.zip", data)
+            let m = ScoreMatch(r.scores, existing: try b.library())
+            return (m, try b.receive(m, choice.map { c in m.twins.mapValues { _ in c } } ?? m.suggested, into: b.root), r.failed)
+        }
+        var (m, r, failed) = try arrive(zip)
+        #expect(m.twins.isEmpty && r.added.count == 2 && failed.isEmpty)
+        let url = b.root.appendingPathComponent("Canção.pautas")
+        #expect(try b.load(url).shape == s.shape && b.load(url).parts[0].staves[0][1].chords == s.parts[0].staves[0][1].chords)
+        // De novo: são as mesmas, e o padrão é pular.
+        (m, r, _) = try arrive(zip)
+        #expect(m.twins.values.map(\.same) == [true, true] && r == .init(skipped: 2))
+        // Mudou aqui: o título é o mesmo, a música não, e a sugestão é ficar com as duas.
+        s.parts[0].staves[0][0].voices[0] = [n("D", 5)]
+        s.title = "CANÇÃO"
+        let changed = Zip.archive([("Canção.musicxml", MusicXML.export(s))])
+        (m, r, _) = try arrive(changed)
+        #expect(m.twins.values.map(\.same) == [false] && r.added.map(\.lastPathComponent) == ["Canção (2).pautas"])
+        #expect(try b.load(r.added[0]).title == "CANÇÃO (2)")
+        try FileManager.default.removeItem(at: r.added[0])
+        // Substituir guarda a anterior nas versões.
+        (m, r, _) = try arrive(changed, .replace)
+        #expect(r.added.isEmpty && r.replaced.map(\.lastPathComponent) == ["Canção.pautas"])
+        let new = try b.load(url)
+        #expect(new.bar(0)[0].notes[0].pitch == Pitch("D", 5))
+        #expect(try b.versions(of: new).map { try b.load($0.url).bar(0)[0].notes[0].pitch } == [Pitch("C", 5)])
         // Caminhos que tentam sair da pasta e arquivos estragados não entram.
         let bad = Zip.archive([("../fora.musicxml", MusicXML.export(s)), ("ruim.musicxml", Data("x".utf8)), ("foto.png", Data())])
-        #expect(try b.importAll(bad, into: b.root) == .init(added: 0, failed: ["ruim"]))
-        #expect(throws: (any Error).self) { try b.importAll(Data("nada".utf8), into: b.root) }
+        (_, r, failed) = try arrive(bad)
+        #expect(r == .init() && failed == ["ruim"])
+        #expect(throws: (any Error).self) { try arrive(Data("nada".utf8)) }
+        #expect(throws: (any Error).self) { try arrive(Zip.archive([("foto.png", Data())])) }
+    }
+
+    @Test func twinsInTheSameBatch() throws {
+        func item(_ title: String, _ letter: Character) -> TravelingScore {
+            var s = violin([[n(letter, 5)]])
+            s.title = title
+            return TravelingScore(name: title, score: s)
+        }
+        let a = item("Hino", "C"), b = item("Outro nome", "C"), c = item("hino ", "D"), d = item("Hino (2)", "E")
+        let m = ScoreMatch([a, b, c, d], existing: [])
+        #expect(m.twins.count == 2 && m.twins[b.id]?.same == true && m.twins[c.id]?.same == false && m.twins[c.id]?.inBatch == true)
+        // "Hino (2)" já é o título de outra.
+        #expect(m.files(m.suggested).map(\.name) == ["Hino.musicxml", "hino (3).musicxml", "Hino (2).musicxml"])
+        #expect(m.files([c.id: .replace]).map(\.name) == ["Hino.musicxml", "Hino (2).musicxml"])
+        #expect(m.files([c.id: .replace])[0].data == MusicXML.export(c.score))
+        // No envio, quem substitui leva o nome do arquivo que já está na pasta.
+        var there = item("Hino", "F")
+        there.name = "hino antigo"
+        #expect(ScoreMatch([a], existing: [there]).files([a.id: .replace]).map(\.name) == ["hino antigo.musicxml"])
+    }
+
+    /// A comparação não pode depender do que o MusicXML arredonda.
+    @Test func fingerprintSurvivesTheTrip() throws {
+        var s = Score(title: "Viagem", composer: "Alguém", instruments: [.with(id: "clarinet"), .with(id: "piano"), .with(id: "drums")], measureCount: 3, key: KeySignature(2), tempo: Tempo(bpm: 92))
+        s.parts[0].staves[0][0].voices[0] = [n("E", 4), n("G", 4, alter: 1), Event(Duration(.half))]
+        s.measures[1].set(.segno, true)
+        s.measures[2].set(.dsFine, true)
+        s.setChord("F#m7(b5)", part: 1, staff: 0, measure: 0, tick: q)
+        let once = try MusicXML.importScore(MusicXML.export(s), fallbackTitle: "").score
+        let twice = try MusicXML.importScore(MusicXML.export(once), fallbackTitle: "").score
+        let prints = [s, once, twice].map { TravelingScore(name: "", score: $0).music }
+        #expect(Set(prints).count == 1)
     }
 }

@@ -82,7 +82,8 @@ import UIKit
     @Test func excerptPlaysWithCountIn() async throws {
         var s = score()
         s.appendMeasures(4)
-        s.measures[0].tempo = Tempo(bpm: 60)
+        // Devagar, porque carregar os sons pode prender o teste por alguns segundos.
+        s.measures[0].tempo = Tempo(bpm: 10)
         s.setChord("Am7", part: 0, staff: 0, measure: 1, tick: 0)
         let e = try editor(s)
         e.player.countsIn = true
@@ -90,7 +91,7 @@ import UIKit
         e.player.play(s, from: 4 * ticksPerQuarter, to: 8 * ticksPerQuarter)
         #expect(e.player.error == nil && e.player.isPlaying)
         try await Task.sleep(for: .milliseconds(300))
-        // Ainda na contagem de quatro segundos.
+        // Ainda na contagem.
         #expect(e.player.position?.measure == 1 && e.player.tick == 4 * ticksPerQuarter)
         e.player.stop()
     }
@@ -142,6 +143,33 @@ import UIKit
         #expect(try b.importSamples(data) == 0)
         #expect(Handwriting(folder: folder.appending(path: "b")).samples == a.samples)
         #expect(throws: (any Error).self) { try b.importSamples(Data("{}".utf8)) }
+    }
+
+    /// Nada é gravado antes da resposta. Uma pasta vale pelos arquivos dela.
+    @Test func arrivingAsksBeforeWriting() async throws {
+        let e = try editor(score())
+        let reception = Reception(store: e.store)
+        var opened: [URL] = []
+        reception.open = { opened.append($0) }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var s = e.score
+        s.transpose(semitones: 2)
+        try MusicXML.export(s).write(to: folder.appending(path: "Teste.musicxml"))
+        try Data("x".utf8).write(to: folder.appending(path: "foto.png"))
+        reception.take([folder], into: e.store.root)
+        for _ in 0..<100 where reception.match == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let m = try #require(reception.match)
+        #expect(m.twins.values.map(\.same) == [false] && opened.isEmpty)
+        // Sem resposta, nada muda.
+        reception.answered(m)
+        #expect(try e.store.library().count == 1)
+        reception.choices = m.twins.mapValues { _ in .replace }
+        reception.answered(m)
+        #expect(opened.map(\.lastPathComponent) == [e.url.lastPathComponent])
+        let new = try e.store.load(e.url)
+        #expect(new.parts[0].staves[0][0].voices[0].map { $0.notes.map(\.pitch) } == s.parts[0].staves[0][0].voices[0].map { $0.notes.map(\.pitch) })
+        #expect(try e.store.library().count == 1 && e.store.versions(of: new).count == 1)
     }
 
     /// Escrever texto antes não pode deslocar os símbolos musicais.

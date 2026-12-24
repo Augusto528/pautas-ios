@@ -75,6 +75,9 @@ struct Engraver {
 
             var extents: [Int: (left: CGFloat, right: CGFloat)] = [:]
             var ticks = score.capacity(at: m)
+            let capacity = ticks
+            /// Pautas começadas e ainda incompletas: onde começa e termina a última figura, e quanto falta.
+            var unfinished: [(tick: Int, right: CGFloat, missing: Int)] = []
             for (k, lane) in lanes.enumerated() {
                 let shown = score.shownAccidentals(part: lane.part, staff: lane.staff, measure: m)
                 spec.accidentals.append(shown)
@@ -92,6 +95,11 @@ struct Engraver {
                         t += e.ticks
                     }
                     ticks = max(ticks, t)
+                }
+                let written = staff.voices.map { $0.reduce(0) { $0 + $1.ticks } }.max() ?? 0
+                if written > 0, written < capacity, let voice = staff.voices.first(where: { $0.reduce(0) { $0 + $1.ticks } == written }), let e = voice.last {
+                    let x = extent(e, clef: clefs[k], accidentals: shown.notes[e.id] ?? [], graces: shown.graces[e.id] ?? [], second: false)
+                    unfinished.append((written - e.ticks, x.right, capacity - written))
                 }
                 var clefLeft: [Int: CGFloat] = [:]
                 for c in staff.clefs ?? [] {
@@ -125,8 +133,13 @@ struct Engraver {
                 x += max(natural(max(1, ticks - last)), extents[last]!.right + 0.8 * sp)
                 spec.trailing = extents[last]!.right
             }
-            // Compasso vazio ou incompleto precisa de espaço para escrever à mão.
-            spec.width = max(x, CGFloat(ticks) / CGFloat(ticksPerQuarter) * 3.8 * sp, 9 * sp)
+            // Enquanto faltar tempo, fica livre depois da última figura o espaço de escrever o resto, mesmo em semicolcheias.
+            for u in unfinished {
+                let sixteenths = CGFloat(u.missing) / CGFloat(NoteValue.sixteenth.ticks)
+                let room = min(18, max(8, 2.6 * sixteenths)) * sp
+                x = max(x, spec.offsets[spec.columns.firstIndex(of: u.tick)!] + u.right + room)
+            }
+            spec.width = max(x, CGFloat(ticks) / CGFloat(ticksPerQuarter) * 3.8 * sp, 9 * sp) + CGFloat(info.extraSpace ?? 0) * sp
             spec.header = header(m, spec, atSystemStart: false, oldKeys: oldKeys)
             spec.systemHeader = header(m, spec, atSystemStart: true, oldKeys: oldKeys)
             measures.append(spec)

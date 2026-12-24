@@ -14,12 +14,55 @@ final class InterfaceTests: XCTestCase {
 
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
 
-    private func start(_ orientation: UIDeviceOrientation, finger: Bool = false, dark: Bool = false) {
+    private func start(_ orientation: UIDeviceOrientation, finger: Bool = false, dark: Bool = false, arriving: Bool = false) {
         XCUIDevice.shared.orientation = orientation
-        app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"] + (dark ? ["-escuro"] : [])
+        app.launchArguments = ["-demo", "-dedoEscreve", finger ? "YES" : "NO"] + (dark ? ["-escuro"] : []) + (arriving ? ["-chegada"] : [])
         app.launch()
+        if arriving { return }
         XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 60))
         sleep(2)
+    }
+
+    /// Chegam a mesma música, outra com o mesmo título e uma nova. Depois, tudo vai para uma pasta.
+    func testArrivingAndSending() {
+        start(.portrait, arriving: true)
+        XCTAssert(app.navigationBars["2 partituras repetidas"].waitForExistence(timeout: 60))
+        XCTAssert(app.staticTexts["É a mesma música"].exists && app.staticTexts["Mesmo título, música diferente"].exists)
+        sleep(1)
+        shot("32-repetidas")
+        // A biblioteca, atrás do editor, tem um botão com o mesmo nome.
+        app.navigationBars["2 partituras repetidas"].buttons["Importar"].tap()
+        let done = app.alerts.firstMatch.waitForExistence(timeout: 10)
+        shot("33-importadas")
+        XCTAssert(done && app.staticTexts["Importação concluída"].exists)
+        app.alerts.buttons.firstMatch.tap()
+        app.buttons["Biblioteca"].firstMatch.tap()
+        XCTAssert(app.buttons["Enviar"].waitForExistence(timeout: 10))
+        app.buttons["Enviar"].firstMatch.tap()
+        app.buttons["Escolher partituras"].firstMatch.tap()
+        let bar = app.navigationBars["Enviar partituras"]
+        XCTAssert(bar.waitForExistence(timeout: 10))
+        // A lista usa o nome do arquivo ("b.musicxml"), e o botão da linha junta nome e data em um rótulo só.
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "b (2)")).firstMatch
+        let listed = copy.waitForExistence(timeout: 10)
+        bar.buttons["Todas"].tap()
+        shot("34-enviar")
+        XCTAssert(listed && bar.buttons["Enviar"].isEnabled)
+        bar.buttons["Enviar"].tap()
+        XCTAssert(app.alerts.buttons["Não, enviar"].waitForExistence(timeout: 5))
+        shot("35-conferir")
+        app.alerts.buttons["Não, enviar"].tap()
+        // O seletor é do sistema e demora a aparecer. O botão dele segue o idioma do simulador.
+        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Salvar"])).firstMatch
+        let ready = save.waitForExistence(timeout: 60)
+        sleep(2)
+        shot("36-pasta")
+        XCTAssert(ready, "O seletor de pasta não apareceu: " + app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
+        save.tap()
+        // Guardar de verdade fecha a tela de envio.
+        let closed = bar.waitForNonExistence(timeout: 30)
+        shot("37-enviadas")
+        XCTAssert(closed, "O envio não terminou: " + app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
     }
 
     func testEditAndPlay() {
