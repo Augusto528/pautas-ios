@@ -325,7 +325,11 @@ final class Editor {
 
     // MARK: Ações sobre a seleção
 
-    var selectedEvents: [Event] { selection.compactMap { id in score.location(of: id).map { score[$0] } } }
+    /// Na ordem da partitura, para a primeira ser sempre a mesma.
+    var selectedEvents: [Event] {
+        let places: [Location] = selection.compactMap { score.location(of: $0) }
+        return places.sorted { ($0.part, $0.staff, $0.measure, $0.voice, $0.index) < ($1.part, $1.staff, $1.measure, $1.voice, $1.index) }.map { score[$0] }
+    }
 
     func setDuration(_ value: NoteValue) {
         insertDuration.value = value

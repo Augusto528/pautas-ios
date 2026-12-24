@@ -28,7 +28,7 @@ enum Style {
 /// Começo da música em uma linha só, em qualquer cor.
 enum Incipit {
     /// A primeira parte que tem notas, desde o primeiro compasso escrito.
-    static func image(_ score: Score, space: CGFloat, width: CGFloat) -> UIImage? {
+    static func image(_ score: Score, space: CGFloat, width: CGFloat, height: CGFloat) -> UIImage? {
         let part = score.parts.firstIndex { p in p.staves.joined().contains { $0.voices.contains { $0.contains { !$0.isRest } } } } ?? 0
         guard score.parts.indices.contains(part) else { return nil }
         var s = score
@@ -40,11 +40,12 @@ enum Incipit {
         s.staffSpace = 5.2
         let layout = ScoreLayout(s)
         guard let page = layout.pages.first, let system = page.systems.first, let first = system.measures.first, let last = system.measures.last else { return nil }
-        let k = space / layout.space
         // Folga para ligaduras, linhas suplementares e andamento, sem invadir o sistema seguinte.
         let top = system.top - 7 * layout.space
         let next = page.systems.dropFirst().first?.top ?? .infinity
         let bottom = min(system.bottom + 6 * layout.space, next - 4 * layout.space)
+        // Um piano ocupa duas pautas: diminui até caber.
+        let k = min(space / layout.space, height / (bottom - top))
         let area = CGRect(x: first.x0, y: top, width: min(last.x1 - first.x0, width / k), height: bottom - top)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2

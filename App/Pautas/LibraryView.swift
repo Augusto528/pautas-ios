@@ -316,7 +316,7 @@ private struct Stage: View {
                 return
             }
             music = await Task.detached(priority: .userInitiated) { [store] () -> (title: String, composer: String, image: UIImage)? in
-                guard let score = try? store.load(latest.url), let image = Incipit.image(score, space: 11, width: 1500) else { return nil }
+                guard let score = try? store.load(latest.url), let image = Incipit.image(score, space: 11, width: 1500, height: 170) else { return nil }
                 return (score.title.isEmpty ? latest.name : score.title, score.composer, image)
             }.value
         }

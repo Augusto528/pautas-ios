@@ -124,9 +124,11 @@ final class InterfaceTests: XCTestCase {
         sleep(1)
         shot("11-nova-aberta")
         XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        start(.portrait)
+        shot("23-editor-escuro")
         app.buttons["Biblioteca"].firstMatch.tap()
         sleep(2)
         shot("22-biblioteca-escura")
-        XCUIDevice.shared.appearance = .light
     }
 }
