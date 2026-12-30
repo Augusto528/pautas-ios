@@ -25,9 +25,16 @@ extension Score {
                             // Dentro de uma quiáltera a pausa preserva o grupo.
                             return e.isRest && e.duration.tuplet == nil ? nil : Event(e.duration)
                         }
-                        // Quiáltera que ficou só com pausas não tem mais o que preservar.
+                        // Quiáltera que ficou só com pausas não tem mais o que preservar, a não ser o tempo que ocupa.
                         let silent = Set(voice.compactMap(\.duration.tuplet?.id)).subtracting(voice.filter { !$0.isRest }.compactMap(\.duration.tuplet?.id))
-                        voice.removeAll { $0.duration.tuplet.map { silent.contains($0.id) } ?? false }
+                        while let t = voice.last?.duration.tuplet, silent.contains(t.id) { voice.removeLast() }
+                        for id in silent {
+                            guard let i = voice.firstIndex(where: { $0.duration.tuplet?.id == id }), let j = voice.lastIndex(where: { $0.duration.tuplet?.id == id }) else { continue }
+                            let ticks = voice[i...j].reduce(0) { $0 + $1.ticks }
+                            let rests = Event.rests(ticks)
+                            guard voice[i...j].allSatisfy({ $0.duration.tuplet?.id == id }), rests.reduce(0, { $0 + $1.ticks }) == ticks else { continue }
+                            voice.replaceSubrange(i...j, with: rests)
+                        }
                         parts[p].staves[s][m].voices[v] = voice
                     }
                 }
@@ -104,6 +111,7 @@ extension Score {
             for i in self[l].notes.indices {
                 self[l].notes[i].pitch = moved(self[l].notes[i].pitch)
             }
+            self[l].separateHeads()
             for i in (self[l].grace?.notes ?? []).indices { self[l].grace!.notes[i].pitch = moved(self[l].grace!.notes[i].pitch) }
         }
         dropBrokenTies()
@@ -402,6 +410,15 @@ extension Score {
             measures[measure].time = new
             return
         }
+        // A anacruse não é redistribuída, para que os tempos fortes continuem no lugar.
+        if measure == 0, let pickup = measures[0].length, pickup < new.ticks, measures.count > 1, measures[1].length == nil {
+            if measures[1].time == nil {
+                setTime(new, at: 1)
+                measures[1].time = nil
+            }
+            measures[0].time = new
+            return
+        }
         let old = time(at: measure)
         let end = measures.indices.first { $0 > measure && measures[$0].time != nil } ?? measures.count
         if end < measures.count { measures[end].time = time(at: end) }
@@ -518,10 +535,12 @@ extension Score {
         part.muted = parts[p].muted
         part.solo = parts[p].solo
         // Pautas a mais só são descartadas quando vazias, para não perder música.
-        for (s, staff) in parts[p].staves.enumerated() {
-            if s >= part.staves.count {
+        for (i, staff) in parts[p].staves.enumerated() {
+            var s = i
+            if i >= part.staves.count {
                 guard staff.contains(where: { $0.voices.contains { !$0.isEmpty } || $0.chords != nil }) else { continue }
                 part.staves.append(staff)
+                s = part.staves.count - 1
             }
             for m in staff.indices {
                 part.staves[s][m].chords = staff[m].chords

@@ -274,7 +274,7 @@ import UIKit
 
     @Test func visiblePartFollowsReordering() throws {
         let e = try editor(score())
-        e.visibleParts = [1]
+        e.show([1])
         e.edit { $0.parts.swapAt(0, 1) }
         #expect(e.visibleParts == [0])
         e.edit { $0.parts.remove(at: 0) }
@@ -283,6 +283,27 @@ import UIKit
         // Pasta que sumiu: não dá para salvar, e fechar avisa.
         try FileManager.default.removeItem(at: e.store.root)
         #expect(!e.close() && e.message != nil)
+    }
+
+    @Test func hiddenNotesLeaveTheSelection() throws {
+        let e = try editor(score())
+        e.selectAll()
+        #expect(!e.selection.isEmpty)
+        var committed = false
+        e.commitInk = { committed = true }
+        e.show([1])
+        #expect(committed && e.selection.isEmpty && e.cursor.part == 1)
+    }
+
+    /// A partitura aberta é gravada antes de abrir outra, ou ela mesma, pelo app Arquivos.
+    @Test func openingFromTheLibraryClosesFirst() throws {
+        let e = try editor(score())
+        let reception = Reception(store: e.store)
+        var steps: [String] = []
+        reception.prepare = { steps.append("fecha") }
+        reception.open = { _ in steps.append("abre") }
+        reception.take([e.url], into: e.store.root)
+        #expect(steps == ["fecha", "abre"])
     }
 
     @Test func eraserTakesOneSymbol() throws {

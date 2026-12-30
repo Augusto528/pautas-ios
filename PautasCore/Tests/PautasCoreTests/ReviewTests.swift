@@ -147,3 +147,69 @@ import Testing
         #expect(try Zip.files(out.data).map(\.name) == ["Teste.musicxml"] && out.failed == ["ruim"])
     }
 }
+
+/// Erros achados na revisão da 2.0.1.
+struct SecondReviewTests {
+    private let q = ticksPerQuarter
+
+    @Test func everyEndingIsPlayed() {
+        func order(_ endings: [[Int]?], repeats: Set<Int>) -> [Int] {
+            Performance.order(endings.enumerated().map { m, e in
+                var i = MeasureInfo()
+                i.ending = e
+                if repeats.contains(m) { i.repeatEnd = 2 }
+                return i
+            })
+        }
+        #expect(order([nil, [1], [2], [3], nil], repeats: [1, 2]) == [0, 1, 0, 2, 0, 3, 4])
+        #expect(order([nil, [1, 2], [3]], repeats: [1]) == [0, 1, 0, 1, 0, 2])
+        #expect(order([nil, [1], [2], nil], repeats: [1]) == [0, 1, 0, 2, 3])
+        // Sem 2ª casa, o trecho seguinte começa de novo pela 1ª.
+        #expect(order([nil, [1], nil, [1], [2]], repeats: [1, 3]) == [0, 1, 0, 2, 3, 2, 4])
+    }
+
+    @Test func smallerInstrumentKeepsTheThirdStaff() {
+        var s = Score(title: "", instruments: [.with(id: "piano")], measureCount: 1)
+        s.parts[0].staves.append(s.parts[0].staves[0])
+        s.parts[0].staves[2][0].voices[0] = [n("C", 5)]
+        s.setInstrument(.with(id: "violin"), part: 0)
+        #expect(s.parts[0].staves.count == 2 && s.bar(0, staff: 1).count == 1)
+    }
+
+    @Test func erasedTupletKeepsWhatComesAfterInPlace() {
+        let t = Tuplet.usual(3)
+        let group = (0..<3).map { _ in Event(Duration(.eighth, tuplet: t), pitches: [Pitch("D", 5)]) }
+        var s = violin([[n("C", 5)] + group + [n("E", 5)]])
+        s.delete(Set(group.map(\.id)))
+        #expect(s.shape == [["C4", "r4", "E4"]])
+        s = violin([[n("C", 5)] + group])
+        s.delete(Set(group.map(\.id)))
+        #expect(s.shape == [["C4"]])
+    }
+
+    @Test func newTimeKeepsThePickup() {
+        var s = violin([[n("G", 4)], ["C", "D", "E", "F"].map { n($0, 5) }, [n("G", 5, .whole)]])
+        s.measures[0].length = q
+        s.setTime(TimeSignature(3, 4), at: 0)
+        #expect(s.measures[0].length == q && s.measures[1].time == nil && s.time(at: 1) == TimeSignature(3, 4))
+        #expect(s.shape.prefix(3) == [["G4"], ["C4", "D4", "E4"], ["F4", "G~2"]])
+    }
+
+    @Test func twoHeadsNeverShareAStep() throws {
+        var s = violin([[Event(Duration(.quarter), pitches: [Pitch("E", 4), Pitch("F", 4)])]])
+        s.moveChromatic([s.bar(0)[0].id], by: 1)
+        #expect(s.bar(0)[0].notes.map(\.pitch) == [Pitch("F", 4), Pitch("G", 4, alter: -1)])
+        func note(_ alter: Int, _ chord: String) -> String {
+            "<note>\(chord)<pitch><step>F</step><alter>\(alter)</alter><octave>4</octave></pitch><duration>1</duration></note>"
+        }
+        let xml = "<score-partwise><part-list><score-part id=\"P\"/></part-list><part id=\"P\"><measure number=\"1\"><attributes><divisions>1</divisions></attributes>\(note(1, ""))\(note(0, "<chord/>"))</measure></part></score-partwise>"
+        #expect(try MusicXML.importScore(Data(xml.utf8), fallbackTitle: "").score.bar(0)[0].notes.map(\.pitch.midi) == [65, 66])
+    }
+
+    @Test func drumsMapTheSameWayEveryTime() {
+        let drums = Instrument.with(id: "drums")
+        // Sol 4 fica entre o bumbo e o surdo.
+        #expect(drums.soundingMidi(Pitch("G", 4)) == 36)
+        for (midi, sound) in [40: 38, 43: 41, 47: 45, 57: 49, 42: 42, 81: 51] { #expect(drums.soundingMidi(Pitch(step: Instrument.drumStep(midi))) == sound) }
+    }
+}

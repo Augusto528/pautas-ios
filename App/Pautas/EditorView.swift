@@ -76,6 +76,7 @@ struct EditorView: View {
             Button("OK") {
                 if let field = kind.field { return editor.setText(text, field) }
                 if kind == .chord { return editor.setChord(text) }
+                editor.commitInk()
                 do { try editor.store.saveVersion(editor.score, label: text) } catch { editor.message = error.localizedDescription }
             }
             Button("Cancelar", role: .cancel) {}
@@ -102,7 +103,7 @@ struct EditorView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             PlayControls(editor: editor)
             Menu("Partes visíveis", systemImage: "rectangle.stack") {
-                Picker("Partes visíveis", selection: .init(get: { editor.visibleParts }, set: { editor.visibleParts = $0 })) {
+                Picker("Partes visíveis", selection: .init(get: { editor.visibleParts }, set: { editor.show($0) })) {
                     Text("Grade completa").tag([Int]?.none)
                     ForEach(editor.score.parts.indices, id: \.self) { i in Text(editor.score.parts[i].name).tag([Int]?.some([i])) }
                 }
@@ -117,8 +118,8 @@ struct EditorView: View {
                 if editor.score.parts.count > 1 {
                     Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.indices.map { [$0] }) }
                 }
-                Button("MusicXML", systemImage: "music.note.list") { exportData(MusicXML.export(editor.score), "musicxml") }
-                Button("MIDI", systemImage: "pianokeys") { exportData(MIDIFile.export(editor.score), "mid") }
+                Button("MusicXML", systemImage: "music.note.list") { exportData("musicxml") { MusicXML.export($0) } }
+                Button("MIDI", systemImage: "pianokeys") { exportData("mid") { MIDIFile.export($0) } }
                 Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
             }
             Menu("Mais", systemImage: "ellipsis.circle") {
@@ -164,15 +165,17 @@ struct EditorView: View {
         return URL.temporaryDirectory.appending(path: name).appendingPathExtension(ext)
     }
 
-    private func exportData(_ data: Data, _ ext: String) {
+    private func exportData(_ ext: String, _ make: (Score) -> Data) {
+        editor.commitInk()
         do {
             let url = file(ext)
-            try data.write(to: url)
+            try make(editor.score).write(to: url)
             export = ExportItem(urls: [url])
         } catch { editor.message = error.localizedDescription }
     }
 
     private func exportPDF(_ sets: [[Int]?]) {
+        editor.commitInk()
         do {
             export = ExportItem(
                 urls: try sets.enumerated().map { i, parts in
@@ -187,6 +190,7 @@ struct EditorView: View {
     }
 
     private func exportAudio() {
+        editor.commitInk()
         let score = editor.score
         let url = file("wav")
         let chords = editor.player.playsChords
