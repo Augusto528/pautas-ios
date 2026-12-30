@@ -22,11 +22,10 @@ struct PartsView: View {
                             }
                         }
                         HStack(spacing: 14) {
-                            Toggle("Mudo", isOn: bind(i, \.muted)).toggleStyle(.button)
-                            Toggle("Solo", isOn: bind(i, \.solo)).toggleStyle(.button)
-                            MixSlider(label: "Volume", icon: "speaker.wave.2", value: part.volume, range: 0...1) { v in editor.edit { $0.parts[i].volume = v } }
-                            MixSlider(label: "Panorama", icon: "arrow.left.and.right", value: part.pan, range: -1...1) { v in editor.edit { $0.parts[i].pan = v } }
-                                .frame(width: 170)
+                            Lamp(name: "Mudo", color: .red, on: bind(i, \.muted))
+                            Lamp(name: "Solo", color: Color("Latao"), on: bind(i, \.solo))
+                            MixSlider(label: "Volume", value: part.volume, range: 0...1) { v in editor.edit { $0.parts[i].volume = v } }
+                            MixSlider(label: "Esquerda ou direita", low: "Esq.", high: "Dir.", value: part.pan, range: -1...1) { v in editor.edit { $0.parts[i].pan = v } }.frame(width: 210)
                         }
                     }
                     .padding(.vertical, 6)
@@ -56,10 +55,29 @@ struct PartsView: View {
     }
 }
 
+/// Botão que acende, como numa mesa de som.
+private struct Lamp: View {
+    let name: String
+    let color: Color
+    @Binding var on: Bool
+
+    var body: some View {
+        Button { on.toggle() } label: {
+            Text(name).font(.subheadline.weight(.semibold)).frame(width: 60, height: 36)
+                .foregroundStyle(on ? AnyShapeStyle(color == .red ? .white : Color("Breu")) : AnyShapeStyle(.secondary))
+                .background(on ? AnyShapeStyle(color) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 9))
+                .shadow(color: on ? color.opacity(0.6) : .clear, radius: 5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 /// Grava só ao soltar, para o arrasto não encher o histórico de desfazer.
 private struct MixSlider: View {
     let label: String
-    let icon: String
+    var low: String?
+    var high: String?
     let value: Double
     let range: ClosedRange<Double>
     let commit: (Double) -> Void
@@ -67,8 +85,9 @@ private struct MixSlider: View {
 
     var body: some View {
         HStack {
-            Image(systemName: icon).foregroundStyle(.secondary)
+            Text(low ?? label).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
             Slider(value: $current, in: range) { editing in if !editing { commit(current) } }.accessibilityLabel(label)
+            if let high { Text(high).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) }
         }
         .onAppear { current = value }
         .onChange(of: value) { current = value }
@@ -85,6 +104,7 @@ struct MeasureView: View {
     @State private var tempoText = ""
     @State private var rehearsal = ""
     @State private var newClef = false
+    @AppStorage("abaDoCompasso") private var repeats = false
 
     private var m: Int { editor.cursor.measure }
     private var info: MeasureInfo { editor.score.measures[m] }
@@ -92,91 +112,14 @@ struct MeasureView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Compassos") {
-                    Button("Selecionar notas do compasso") {
-                        editor.selectMeasure()
-                        dismiss()
-                    }
-                    Button("Colar aqui") {
-                        editor.paste()
-                        dismiss()
-                    }
-                    Button("Inserir compasso antes") {
-                        saveRehearsal()
-                        insert(at: m)
-                        load()
-                    }
-                    Button("Inserir compasso depois") { insert(at: m + 1) }
-                    Button("Acrescentar 8 no fim") { editor.edit { $0.appendMeasures(8) } }
-                    Stepper(
-                        "Largura extra para escrever: \(Int(info.extraSpace ?? 0))",
-                        value: .init(get: { info.extraSpace ?? 0 }, set: { v in editor.edit { $0.measures[m].extraSpace = v == 0 ? nil : v } }), in: 0...40, step: 4)
-                    Button("Apagar compasso", role: .destructive) {
-                        editor.edit { $0.deleteMeasures(m...m) }
-                        load()
-                    }
+                Picker("Mostrar", selection: $repeats) {
+                    Text("Básico").tag(false)
+                    Text("Repetições").tag(true)
                 }
-                Section("Fórmula e armadura") {
-                    TimePicker(beats: $beats, unit: $unit)
-                    Button("Aplicar fórmula") { editor.edit { $0.setTime(TimeSignature(beats, unit), at: m) } }
-                        .disabled(editor.score.time(at: m) == TimeSignature(beats, unit))
-                    Picker("Armadura", selection: .init(get: { editor.score.key(at: m).fifths }, set: { k in editor.edit { $0.setKey(KeySignature(k), at: m) } })) {
-                        ForEach(-7...7, id: \.self) { Text(KeySignature($0).name).tag($0) }
-                    }
-                    if editor.score.parts.indices.contains(editor.cursor.part) {
-                        let c = editor.cursor
-                        LabeledContent("Clave no cursor", value: editor.score.clef(part: c.part, staff: c.staff, measure: m, tick: c.tick).name)
-                        Button("Mudar a clave a partir do cursor…") { newClef = true }
-                    }
-                    Toggle("Compasso incompleto (anacruse)", isOn: .init(get: { info.length != nil }, set: { on in
-                        editor.edit { s in
-                            let used = s.parts.flatMap(\.staves).flatMap { [$0[m].ticks(voice: 0), $0[m].ticks(voice: 1)] }.max() ?? 0
-                            s.measures[m].length = on ? max(ticksPerQuarter / 2, used) : nil
-                        }
-                    }))
-                    if let length = info.length {
-                        let time = editor.score.time(at: m)
-                        let beat = ticksPerQuarter * 4 / time.unit
-                        let count = (Double(length) / Double(beat)).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "pt_BR")))
-                        Stepper(count == "1" ? "Duração: 1 tempo" : "Duração: \(count) tempos", value: .init(get: { length }, set: { v in editor.edit { $0.measures[m].length = v } }), in: beat / 2...time.ticks, step: beat / 2)
-                    }
-                }
-                Section("Andamento") {
-                    Stepper("Semínima = \(Int(bpm))", value: $bpm, in: 20...300)
-                    TextField("Indicação (Allegro, Lento...)", text: $tempoText)
-                    Button("Aplicar andamento") { editor.edit { $0.measures[m].tempo = Tempo(bpm: bpm, text: tempoText.isEmpty ? nil : tempoText) } }
-                    if m > 0, info.tempo != nil { Button("Remover andamento", role: .destructive) { editor.edit { $0.measures[m].tempo = nil } } }
-                }
-                Section("Barras e repetição") {
-                    Picker("Barra final", selection: bind(\.barline)) {
-                        Text("Simples").tag(Barline?.none)
-                        Text("Dupla").tag(Barline?.some(.double))
-                        Text("Final").tag(Barline?.some(.final))
-                    }
-                    Toggle("Começa repetição", isOn: .init(get: { info.repeatStart == true }, set: { on in editor.edit { $0.measures[m].repeatStart = on ? true : nil } }))
-                    Picker("Termina repetição", selection: bind(\.repeatEnd)) {
-                        Text("Não").tag(Int?.none)
-                        // Um arquivo importado pode pedir mais vezes.
-                        ForEach(2...max(4, info.repeatEnd ?? 2), id: \.self) { Text("Tocar \($0) vezes").tag(Int?.some($0)) }
-                    }
-                    Picker("Casa", selection: bind(\.ending)) {
-                        Text("Nenhuma").tag([Int]?.none)
-                        ForEach(endings, id: \.self) { e in Text(e.map { "\($0)ª" }.joined(separator: " e ")).tag([Int]?.some(e)) }
-                    }
-                    ForEach([Landmark.segno, .coda, .toCoda, .fine], id: \.self) { l in
-                        Toggle(l.atStart ? "\(l.name) no começo" : "\(l.name) no fim", isOn: .init(get: { info.landmarks?.contains(l) == true }, set: { on in editor.edit { $0.measures[m].set(l, on) } }))
-                    }
-                    Picker("Salto no fim", selection: .init(get: { info.landmarks?.first(where: Landmark.jumps.contains) }, set: { l in
-                        editor.edit { s in
-                            if let l { s.measures[m].set(l, true) } else { Landmark.jumps.forEach { s.measures[m].set($0, false) } }
-                        }
-                    })) {
-                        Text("Nenhum").tag(Landmark?.none)
-                        ForEach(Landmark.jumps, id: \.self) { Text($0.name).tag(Landmark?.some($0)) }
-                    }
-                    TextField("Letra de ensaio", text: $rehearsal)
-                        .onSubmit(saveRehearsal)
-                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(.init())
+                if repeats { repetition } else { basics }
             }
             .sheet(isPresented: $newClef) { ClefView(editor: editor, at: editor.cursor) }
             .onDesk()
@@ -186,6 +129,96 @@ struct MeasureView: View {
                 dismiss()
             } } }
             .onAppear(perform: load)
+        }
+    }
+
+    @ViewBuilder private var basics: some View {
+        Section("Compassos") {
+            Button("Selecionar notas do compasso") {
+                editor.selectMeasure()
+                dismiss()
+            }
+            Button("Colar aqui") {
+                editor.paste()
+                dismiss()
+            }
+            Button("Inserir compasso antes") {
+                saveRehearsal()
+                insert(at: m)
+                load()
+            }
+            Button("Inserir compasso depois") { insert(at: m + 1) }
+            Button("Acrescentar 8 no fim") { editor.edit { $0.appendMeasures(8) } }
+            Stepper(
+                "Largura extra para escrever: \(Int(info.extraSpace ?? 0))",
+                value: .init(get: { info.extraSpace ?? 0 }, set: { v in editor.edit { $0.measures[m].extraSpace = v == 0 ? nil : v } }), in: 0...40, step: 4)
+            Button("Apagar compasso", role: .destructive) {
+                editor.edit { $0.deleteMeasures(m...m) }
+                load()
+            }
+        }
+        Section("Fórmula e armadura") {
+            TimePicker(beats: $beats, unit: $unit)
+            Button("Aplicar fórmula") { editor.edit { $0.setTime(TimeSignature(beats, unit), at: m) } }
+                .disabled(editor.score.time(at: m) == TimeSignature(beats, unit))
+            Picker("Armadura", selection: .init(get: { editor.score.key(at: m).fifths }, set: { k in editor.edit { $0.setKey(KeySignature(k), at: m) } })) {
+                ForEach(-7...7, id: \.self) { Text(KeySignature($0).name).tag($0) }
+            }
+            if editor.score.parts.indices.contains(editor.cursor.part) {
+                let c = editor.cursor
+                LabeledContent("Clave no cursor", value: editor.score.clef(part: c.part, staff: c.staff, measure: m, tick: c.tick).name)
+                Button("Mudar a clave a partir do cursor…") { newClef = true }
+            }
+            Toggle("Compasso incompleto (anacruse)", isOn: .init(get: { info.length != nil }, set: { on in
+                editor.edit { s in
+                    let used = s.parts.flatMap(\.staves).flatMap { [$0[m].ticks(voice: 0), $0[m].ticks(voice: 1)] }.max() ?? 0
+                    s.measures[m].length = on ? max(ticksPerQuarter / 2, used) : nil
+                }
+            }))
+            if let length = info.length {
+                let time = editor.score.time(at: m)
+                let beat = ticksPerQuarter * 4 / time.unit
+                let count = (Double(length) / Double(beat)).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "pt_BR")))
+                Stepper(count == "1" ? "Duração: 1 tempo" : "Duração: \(count) tempos", value: .init(get: { length }, set: { v in editor.edit { $0.measures[m].length = v } }), in: beat / 2...time.ticks, step: beat / 2)
+            }
+        }
+        Section("Andamento") {
+            Stepper("Semínima = \(Int(bpm))", value: $bpm, in: 20...300)
+            TextField("Indicação (Allegro, Lento...)", text: $tempoText)
+            Button("Aplicar andamento") { editor.edit { $0.measures[m].tempo = Tempo(bpm: bpm, text: tempoText.isEmpty ? nil : tempoText) } }
+            if m > 0, info.tempo != nil { Button("Remover andamento", role: .destructive) { editor.edit { $0.measures[m].tempo = nil } } }
+        }
+        Section("Letra de ensaio") { TextField("A, B, C...", text: $rehearsal).onSubmit(saveRehearsal) }
+    }
+
+    private var repetition: some View {
+        Section("Barras e repetição") {
+            Picker("Barra final", selection: bind(\.barline)) {
+                Text("Simples").tag(Barline?.none)
+                Text("Dupla").tag(Barline?.some(.double))
+                Text("Final").tag(Barline?.some(.final))
+            }
+            Toggle("Começa repetição", isOn: .init(get: { info.repeatStart == true }, set: { on in editor.edit { $0.measures[m].repeatStart = on ? true : nil } }))
+            Picker("Termina repetição", selection: bind(\.repeatEnd)) {
+                Text("Não").tag(Int?.none)
+                // Um arquivo importado pode pedir mais vezes.
+                ForEach(2...max(4, info.repeatEnd ?? 2), id: \.self) { Text("Tocar \($0) vezes").tag(Int?.some($0)) }
+            }
+            Picker("Casa", selection: bind(\.ending)) {
+                Text("Nenhuma").tag([Int]?.none)
+                ForEach(endings, id: \.self) { e in Text(e.map { "\($0)ª" }.joined(separator: " e ")).tag([Int]?.some(e)) }
+            }
+            ForEach([Landmark.segno, .coda, .toCoda, .fine], id: \.self) { l in
+                Toggle(l.atStart ? "\(l.name) no começo" : "\(l.name) no fim", isOn: .init(get: { info.landmarks?.contains(l) == true }, set: { on in editor.edit { $0.measures[m].set(l, on) } }))
+            }
+            Picker("Salto no fim", selection: .init(get: { info.landmarks?.first(where: Landmark.jumps.contains) }, set: { l in
+                editor.edit { s in
+                    if let l { s.measures[m].set(l, true) } else { Landmark.jumps.forEach { s.measures[m].set($0, false) } }
+                }
+            })) {
+                Text("Nenhum").tag(Landmark?.none)
+                ForEach(Landmark.jumps, id: \.self) { Text($0.name).tag(Landmark?.some($0)) }
+            }
         }
     }
 

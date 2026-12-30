@@ -1,20 +1,21 @@
-Pautas 2.0.1 para iPad (iPadOS 18 ou mais novo).
+Pautas 2.1.0 para iPad (iPadOS 18 ou mais novo).
 
 **Como instalar pelo Windows:** siga o passo a passo do [README](https://github.com/Augusto528/pautas-ios#instalar-pelo-windows-sem-mac). O arquivo `Pautas.ipa` não é assinado; o Sideloadly assina com o seu Apple ID. Com conta gratuita, é preciso renovar a cada 7 dias.
 
-**O que muda na 2.0.1:** outra revisão completa do código, só com correções.
+**O que muda na 2.1.0:** as ideias e as mudanças visuais da última revisão.
 
-- **Repetições:** a 3ª casa e as seguintes agora são tocadas.
-- **Anacruse:** trocar a fórmula no primeiro compasso não desfaz mais o compasso incompleto.
-- **Apagar uma quiáltera:** as notas seguintes do compasso ficam no lugar.
-- **Acordes com a mesma nota natural e alterada**, como Fá e Fá♯: cada uma tem a sua cabeça, e nenhuma some ao transpor ou importar.
-- **Bateria:** mais sons são reconhecidos ao importar MIDI, e o som de uma nota fora das posições usuais não muda mais entre aberturas do app.
-- **Instrumentos:** trocar um instrumento com três pautas ou mais não fecha mais o app.
-- **Ajustes do compasso:** inserir um compasso antes ou apagar o atual não passa mais a letra de ensaio para o compasso errado.
-- **Partes visíveis:** ao esconder uma parte, as notas dela saem da seleção e não são apagadas por engano.
-- **Nada se perde:** o que você acabou de escrever entra ao tocar, exportar, guardar ou restaurar uma versão, e ao abrir outra partitura pelo app Arquivos.
-- **Reprodução:** o cursor continua andando enquanto a página rola.
+- **Modo de leitura:** botão "Ler". Tela limpa, vira a página com um toque nas laterais, arrastando, pelas setas do teclado ou por um pedal Bluetooth. Deitado, mostra duas páginas.
+- **Anotações à mão** na leitura, em quatro cores e com borracha. Não viram notas, acompanham o compasso e não saem no PDF.
+- **Repertórios:** listas em ordem. No fim de uma música, a próxima página é a música seguinte.
+- **Biblioteca:** busca por título, compositor ou nome em todas as pastas, ordem por data ou nome, e o arquivo com o mesmo nome do título.
+- **Backup completo:** um ZIP com volumes, tamanho da pauta, anotações e repertórios. O ZIP de MusicXML continua, para levar ao Android.
+- **Google Drive:** sincroniza as partituras com a pasta Pautas. Precisa de um ID do Google Cloud, criado uma vez; o passo a passo está na tela.
+- **Colar:** o trecho é reescrito para a transposição do instrumento de destino e leva também as cifras de compassos vazios. "Colar só as cifras" não mexe nas notas.
+- **Teclado MIDI:** com a ferramenta de inserir, a nota tocada entra no cursor com a figura escolhida. Notas tocadas juntas viram acorde.
+- **Reprodução:** "Repetir sem parar" vale para a música inteira, e há swing nas colcheias.
+- **Partes:** qualquer combinação à vista, e todas as partes em um PDF só.
+- **Visual:** barra de baixo com as figuras e três grupos (Expressão, Texto, Edição), Colar ao lado de Copiar, cursor em latão, nome nos ícones de cima, janela do compasso em duas abas, mesa de som com botões que acendem. Partitura sem título não imprime mais "Sem título".
 
-**Verificado:** os testes automáticos da parte musical (edição, diagramação, reconhecimento com traços simulados, MIDI e MusicXML). No simulador de iPad: som de todos os instrumentos, exportação em WAV e PDF, conversão de um traço do PencilKit em nota e a aparência da partitura, a seleção, a reprodução com o cursor e o envio do PDF pela tela.
+**Verificado:** os testes automáticos da parte musical e das regras da sincronização. No simulador de iPad: som, WAV e PDF, traço do lápis virando nota ou anotação, e as telas principais.
 
-**Ainda não verificado:** o app não foi usado em um iPad de verdade nem com um Apple Pencil. Guarde cópias das partituras importantes.
+**Ainda não verificado:** o app não foi usado em um iPad de verdade, nem com Apple Pencil, pedal ou teclado MIDI. A sincronização ainda não foi feita com uma conta do Google. Guarde um backup completo antes de ligar o Drive.

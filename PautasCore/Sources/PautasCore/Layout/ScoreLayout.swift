@@ -237,7 +237,7 @@ public struct ScoreLayout: Sendable {
     }
 
     /// Pauta e compasso mais próximos de um ponto.
-    public func hit(page: Int, _ p: CGPoint) -> Hit? {
+    public func hit(page: Int, _ p: CGPoint, reach: CGFloat = 8) -> Hit? {
         guard pages.indices.contains(page) else { return nil }
         let systems = pages[page].systems
         func distance(_ y: CGFloat, _ top: CGFloat) -> CGFloat { max(top - y, y - top - 4 * space, 0) }
@@ -248,7 +248,7 @@ public struct ScoreLayout: Sendable {
                 if d < best?.d ?? .infinity { best = (d, i, staff) }
             }
         }
-        guard let best, best.d < 8 * space else { return nil }
+        guard let best, best.d < reach * space else { return nil }
         let measures = systems[best.system].measures
         guard let m = measures.last(where: { $0.x0 <= p.x }) ?? measures.first else { return nil }
         return Hit(system: best.system, part: best.staff.part, staff: best.staff.staff, staffTop: best.staff.top, measure: m)

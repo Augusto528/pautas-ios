@@ -38,14 +38,14 @@ public struct TravelingScore: Identifiable, Sendable {
         guard let last = path.last else { throw ImportError.invalid("Arquivo sem nome.") }
         let dot = last.lastIndex(of: ".") ?? last.endIndex
         let name = String(last[..<dot])
-        let imported: Imported
+        var imported: Imported
         switch last[dot...].dropFirst().lowercased() {
         case "zip":
             var out: (scores: [TravelingScore], failed: [String]) = ([], [])
             for f in try Zip.files(data) {
                 let inside = f.name.split(separator: "/").map(String.init)
                 guard let entry = inside.last, !f.name.hasSuffix("/"), !inside.contains(where: { $0.hasPrefix(".") || $0 == "__MACOSX" }),
-                    [".musicxml", ".xml", ".mxl"].contains(where: entry.lowercased().hasSuffix)
+                    [".musicxml", ".xml", ".mxl", ".pautas"].contains(where: entry.lowercased().hasSuffix)
                 else { continue }
                 do {
                     for var s in try read(entry, f.data()).scores {
@@ -54,13 +54,14 @@ public struct TravelingScore: Identifiable, Sendable {
                     }
                 } catch { out.failed.append(String(entry[..<(entry.lastIndex(of: ".") ?? entry.endIndex)])) }
             }
-            guard !out.scores.isEmpty || !out.failed.isEmpty else { throw ImportError.invalid("Este ZIP não tem partituras em MusicXML.") }
+            guard !out.scores.isEmpty || !out.failed.isEmpty else { throw ImportError.invalid("Este ZIP não tem partituras.") }
             return out
         case ProjectStore.fileExtension: imported = Imported(score: try ProjectStore.decode(data), warnings: [])
         case "mid", "midi": imported = try MIDIFile.importScore(data, title: name)
         case "mxl": imported = try MusicXML.importScore(Zip.score(data), fallbackTitle: name)
         default: imported = try MusicXML.importScore(data, fallbackTitle: name)
         }
+        if imported.score.title == "Sem título" { imported.score.title = "" }
         try imported.score.validate()
         return ([TravelingScore(name: name, score: imported.score, warnings: imported.warnings, modified: modified)], [])
     }
@@ -104,6 +105,11 @@ public struct ScoreMatch: Identifiable, Sendable {
         }
     }
 
+    /// A mesma música, ainda que com outro título.
+    public static func same(_ a: Score, _ b: Score) -> Bool {
+        a.measures.count == b.measures.count && a.parts.count == b.parts.count && TravelingScore(name: "", score: a).music == TravelingScore(name: "", score: b).music
+    }
+
     /// Pular o que já existe igual e não perder uma música diferente.
     public var suggested: [UUID: Choice] { twins.mapValues { $0.same ? .skip : .keepBoth } }
 
@@ -117,6 +123,8 @@ public struct ScoreMatch: Identifiable, Sendable {
             case .replace: return (s, twin)
             case .keepBoth:
                 var s = s
+                // As duas não podem dividir as versões guardadas.
+                s.score.id = UUID()
                 let name = s.name.trimmingCharacters(in: .whitespaces)
                 let title = s.score.title.isEmpty ? name : s.score.title.trimmingCharacters(in: .whitespaces)
                 var n = 2
@@ -188,7 +196,7 @@ extension ProjectStore {
             }
             let target = item.folder.reduce(folder) { $0.appendingPathComponent(Self.clean($1), isDirectory: true) }
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-            let url = try create(item.score, in: target, name: item.name)
+            let url = try create(item.score, in: target, name: item.score.title.isEmpty ? item.name : nil)
             placed[item.id] = url
             out.added.append(url)
         }

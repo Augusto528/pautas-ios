@@ -30,7 +30,7 @@ final class Editor {
     private(set) var layout: ScoreLayout
     /// Muda a cada diagramação, para a tela saber quando redesenhar.
     private(set) var revision = 0
-    let url: URL
+    private(set) var url: URL
     let store: ProjectStore
     let player = Player()
 
@@ -57,6 +57,8 @@ final class Editor {
     private(set) var lastInk: Correction?
     /// Exibido quando algo dá errado ou precisa de atenção.
     var message: String?
+    /// Há algo copiado para colar.
+    private(set) var hasClip = false
     /// Tela pedida por um toque na partitura.
     var request: Request?
 
@@ -151,6 +153,14 @@ final class Editor {
         if let parts, !parts.contains(cursor.part), let first = parts.first { cursor = Cursor(part: first, measure: cursor.measure) }
     }
 
+    /// Põe ou tira uma parte da tela. Com todas, volta a ser a grade completa.
+    func toggle(part i: Int) {
+        let all = Array(score.parts.indices)
+        let now = Set(visibleParts ?? all).symmetricDifference([i])
+        guard !now.isEmpty else { return }
+        show(now.count == all.count ? nil : now.sorted())
+    }
+
     // shortcut: diagrama tudo a cada edição; se passar de ~50 ms em obras grandes, refazer só os sistemas alterados.
     private func relayout() {
         layout = ScoreLayout(score, parts: visibleParts)
@@ -204,6 +214,11 @@ final class Editor {
         player.stop()
         suspend()
         return !dirty
+    }
+
+    /// O arquivo acompanha o título. Só ao sair, para o endereço não mudar com a partitura aberta.
+    func matchName() {
+        do { url = try store.follow(title: score.title, url) } catch { message = error.localizedDescription }
     }
 
     func restore(_ version: ProjectStore.Version) {
@@ -539,6 +554,16 @@ final class Editor {
     func copy() {
         guard let clip = score.copy(selection), let data = try? JSONEncoder().encode(clip) else { return }
         UIPasteboard.general.setData(data, forPasteboardType: Self.clipType)
+        hasClip = true
+    }
+
+    /// Outro app pode ter trocado o que estava copiado.
+    func checkClip() { hasClip = UIPasteboard.general.contains(pasteboardTypes: [Self.clipType]) }
+
+    private var clip: Clip? {
+        let clip = UIPasteboard.general.data(forPasteboardType: Self.clipType).flatMap { try? JSONDecoder().decode(Clip.self, from: $0) }
+        if clip == nil { message = "Não há notas copiadas." }
+        return clip
     }
 
     func cut() {
@@ -547,14 +572,67 @@ final class Editor {
     }
 
     func paste() {
-        guard let data = UIPasteboard.general.data(forPasteboardType: Self.clipType), let clip = try? JSONDecoder().decode(Clip.self, from: data) else {
-            message = "Não há notas copiadas."
-            return
-        }
+        guard let clip else { return }
         let c = cursor
         var ids: Set<UUID> = []
         edit { ids = $0.paste(clip, part: c.part, staff: c.staff, measure: c.measure, offset: c.tick) }
         select(ids)
+    }
+
+    func pasteChords() {
+        guard let clip else { return }
+        let c = cursor
+        var found = false
+        edit { found = $0.pasteChords(clip, part: c.part, staff: c.staff, measure: c.measure, offset: c.tick) }
+        if !found { message = "O trecho copiado não tem cifras." }
+    }
+
+    // MARK: Teclado MIDI
+
+    @ObservationIgnored private var struck: (at: Cursor, notes: Set<Int>, time: Date)?
+
+    /// Nota tocada num teclado ligado ao iPad. Só escreve com a ferramenta de inserir.
+    func strike(_ midi: Int) {
+        guard tool == .insert, score.parts.indices.contains(cursor.part) else { return }
+        // Notas quase juntas são um acorde.
+        if let s = struck, Date().timeIntervalSince(s.time) < 0.12 {
+            struck!.notes.insert(midi)
+            enter(struck!.notes, at: s.at)
+        } else {
+            struck = (cursor, [midi], Date())
+            enter([midi], at: cursor)
+        }
+    }
+
+    func enterRest() { enter([], at: cursor) }
+
+    private func enter(_ notes: Set<Int>, at c: Cursor) {
+        var next = (measure: c.measure, tick: c.tick)
+        edit { next = $0.enter(notes, insertDuration, part: c.part, staff: c.staff, voice: voice, measure: c.measure, tick: c.tick) }
+        select([])
+        cursor = Cursor(part: c.part, staff: c.staff, measure: next.measure, tick: next.tick)
+    }
+
+    // MARK: Anotações
+
+    /// A última mudança foi só de anotações: na leitura, desfazer não pode mexer na música.
+    var canUndoScribble: Bool {
+        // Lido antes, para a tela saber quando perguntar de novo.
+        let now = score
+        guard canUndo, let last = undoStack.last else { return false }
+        func bare(_ m: [MeasureInfo]) -> [MeasureInfo] { m.map { var m = $0; m.scribbles = nil; return m } }
+        return last.parts == now.parts && last.measures != now.measures && bare(last.measures) == bare(now.measures)
+    }
+
+    func annotate(_ strokes: [(page: Int, points: [CGPoint])], ink: Scribble.Ink) {
+        let layout = layout
+        edit { s in for t in strokes { if let r = layout.scribble(t.points, ink: ink, page: t.page, score: s) { s.add(r.mark, measure: r.measure) } } }
+    }
+
+    func eraseScribble(page: Int, _ p: CGPoint) {
+        let near = 1.2 * layout.space
+        let ids = layout.scribbles(page: page, score: score).filter { $0.points.contains { hypot($0.x - p.x, $0.y - p.y) < near } }.map(\.mark.id)
+        if !ids.isEmpty { edit { $0.removeScribbles(Set(ids)) } }
     }
 
     // MARK: Reprodução

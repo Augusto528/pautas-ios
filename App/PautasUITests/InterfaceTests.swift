@@ -42,8 +42,8 @@ final class InterfaceTests: XCTestCase {
         app.buttons["Escolher partituras"].firstMatch.tap()
         let bar = app.navigationBars["Enviar partituras"]
         XCTAssert(bar.waitForExistence(timeout: 10))
-        // A lista usa o nome do arquivo ("b.musicxml"), e o botão da linha junta nome e data em um rótulo só.
-        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "b (2)")).firstMatch
+        // O botão da linha junta nome e data em um rótulo só.
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demonstração (2)")).firstMatch
         let listed = copy.waitForExistence(timeout: 10)
         bar.buttons["Todas"].tap()
         shot("34-enviar")
@@ -82,7 +82,10 @@ final class InterfaceTests: XCTestCase {
         // Do meio dos acordes do piano até antes do começo do violino.
         point(0.55, 0.62).press(forDuration: 0.6, thenDragTo: point(0.26, 0.34))
         shot("2-selecao")
-        XCTAssert(app.buttons["Staccato"].waitForExistence(timeout: 5), "A área arrastada devia selecionar notas")
+        XCTAssert(app.buttons["Expressão"].waitForExistence(timeout: 5), "A área arrastada devia selecionar notas")
+        app.buttons["Expressão"].firstMatch.tap()
+        XCTAssert(app.buttons["Staccato"].waitForExistence(timeout: 5))
+        shot("38-expressao")
         app.buttons["Staccato"].firstMatch.tap()
         XCTAssert(app.buttons["Desfazer"].firstMatch.isEnabled)
         app.buttons["Texto"].firstMatch.tap()
@@ -97,7 +100,7 @@ final class InterfaceTests: XCTestCase {
         // Avisa que sobraram sílabas ou volta direto à partitura.
         if app.alerts.firstMatch.exists { app.alerts.buttons.firstMatch.tap() }
         app.buttons["Desfazer"].firstMatch.tap()
-        app.buttons["Mais articulações e ornamentos"].firstMatch.tap()
+        app.buttons["Expressão"].firstMatch.tap()
         app.buttons["Apojatura…"].firstMatch.tap()
         XCTAssert(app.navigationBars["Apojatura"].waitForExistence(timeout: 5))
         shot("20-apojatura")
@@ -116,6 +119,9 @@ final class InterfaceTests: XCTestCase {
         app.buttons["Compasso"].firstMatch.tap()
         XCTAssert(app.buttons["Pronto"].waitForExistence(timeout: 5))
         shot("5-compasso")
+        app.segmentedControls.buttons["Repetições"].tap()
+        shot("39-repeticoes")
+        app.segmentedControls.buttons["Básico"].tap()
         app.buttons["Pronto"].firstMatch.tap()
         app.buttons["Mais"].firstMatch.tap()
         app.buttons["Transpor partitura"].firstMatch.tap()
@@ -136,6 +142,61 @@ final class InterfaceTests: XCTestCase {
         app.buttons["PDF"].firstMatch.tap()
         sleep(3)
         shot("7-exportar")
+    }
+
+    /// Lê em tela cheia, anota, vira a página pelo teclado e volta. Depois monta um repertório e busca.
+    func testReadAndFind() {
+        start(.landscapeLeft, finger: true)
+        app.buttons["Ler"].firstMatch.tap()
+        XCTAssert(app.buttons["Anotar"].waitForExistence(timeout: 10))
+        sleep(1)
+        shot("40-leitura")
+        app.buttons["Anotar"].firstMatch.tap()
+        XCTAssert(app.buttons["Borracha"].waitForExistence(timeout: 5))
+        point(0.35, 0.45).press(forDuration: 0.05, thenDragTo: point(0.45, 0.5))
+        sleep(2)
+        shot("41-anotada")
+        XCTAssert(app.buttons["Desfazer anotação"].isEnabled, "O traço devia ficar guardado")
+        app.buttons["Anotar"].firstMatch.tap()
+        // Tocar no meio esconde os botões; de novo, mostra.
+        point(0.5, 0.6).tap()
+        XCTAssert(app.buttons["Anotar"].waitForNonExistence(timeout: 5))
+        shot("42-leitura-limpa")
+        point(0.5, 0.6).tap()
+        XCTAssert(app.buttons["Fechar leitura"].waitForExistence(timeout: 5))
+        app.buttons["Fechar leitura"].tap()
+        XCTAssert(app.buttons["Biblioteca"].waitForExistence(timeout: 10))
+        app.buttons["Biblioteca"].firstMatch.tap()
+        XCTAssert(app.buttons["Repertórios"].waitForExistence(timeout: 10))
+        app.buttons["Repertórios"].firstMatch.tap()
+        XCTAssert(app.buttons["Novo repertório"].waitForExistence(timeout: 5))
+        app.buttons["Novo repertório"].firstMatch.tap()
+        app.alerts.textFields.firstMatch.typeText("Domingo")
+        app.alerts.buttons["Criar"].tap()
+        XCTAssert(app.buttons["Acrescentar partituras"].waitForExistence(timeout: 5))
+        app.buttons["Acrescentar partituras"].firstMatch.tap()
+        // O cartão da biblioteca, atrás das telas, tem o mesmo nome.
+        let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demonstração")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 10))
+        row.tap()
+        app.buttons["Acrescentar"].firstMatch.tap()
+        XCTAssert(app.buttons["Ler do começo"].waitForExistence(timeout: 5))
+        shot("43-repertorio")
+        app.buttons["Ler do começo"].firstMatch.tap()
+        XCTAssert(app.buttons["Fechar leitura"].waitForExistence(timeout: 10))
+        app.buttons["Fechar leitura"].tap()
+        app.navigationBars["Domingo"].buttons["Repertórios"].tap()
+        app.buttons["Fechar"].firstMatch.tap()
+        let search = app.textFields["Buscar"].firstMatch
+        XCTAssert(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("demonstracao")
+        sleep(2)
+        shot("44-busca")
+        XCTAssertFalse(app.buttons["Nova partitura"].exists)
+        app.buttons["Google Drive"].firstMatch.tap()
+        XCTAssert(app.buttons["Entrar no Google"].waitForExistence(timeout: 5))
+        shot("45-drive")
     }
 
     /// Escreve um risco como semibreve no treino guiado, confere que foi guardado e apaga.

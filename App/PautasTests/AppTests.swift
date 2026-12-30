@@ -337,4 +337,76 @@ import UIKit
         #expect(s.parts[0].staves[0][0].voices[0].first?.notes.first?.pitch == Pitch("G", 4))
         #expect(throws: (any Error).self) { try Zip.score(data.prefix(60)) }
     }
+
+    @Test func everyPartFitsInOnePDF() throws {
+        let s = score()
+        func pages(_ d: Data) -> Int { PDFDocument(data: d)?.pageCount ?? 0 }
+        #expect(pages(ScoreRenderer.pdf(s, sets: [[0], [1]])) == pages(ScoreRenderer.pdf(s, parts: [0])) + pages(ScoreRenderer.pdf(s, parts: [1])))
+    }
+
+    @Test func togglingPartsShowsAnyMix() throws {
+        let e = try editor(score(["violin", "flute", "piano"]))
+        e.toggle(part: 1)
+        #expect(e.visibleParts == [0, 2])
+        e.toggle(part: 1)
+        #expect(e.visibleParts == nil)
+        e.show([2])
+        // A última não sai: a tela ficaria vazia.
+        e.toggle(part: 2)
+        #expect(e.visibleParts == [2])
+    }
+
+    @Test func keyboardWritesChords() throws {
+        #expect(Keyboard.note(0x2090_3C40) == 60 && Keyboard.note(0x2090_3C00) == nil && Keyboard.note(0x2080_3C40) == nil)
+        let e = try editor(Score(title: "Teclas", instruments: [Instrument.with(id: "violin")], measureCount: 2))
+        e.strike(60)
+        #expect(!e.canUndo)
+        e.tool = .insert
+        e.strike(60)
+        e.strike(64)
+        #expect(e.score.parts[0].staves[0][0].voices[0][0].notes.map(\.pitch.midi) == [60, 64])
+        #expect(e.cursor.tick == ticksPerQuarter)
+    }
+
+    /// O traço feito na leitura fica guardado, não vira nota, e desfazer ali só mexe em anotações.
+    @Test func readerKeepsScribbles() throws {
+        let e = try editor(score())
+        e.edit { $0.title = "Outro" }
+        #expect(!e.canUndoScribble)
+        let view = ReaderCanvas()
+        view.frame = CGRect(x: 0, y: 0, width: 1366, height: 1024)
+        view.show(e, revision: e.revision, first: 0, spread: 2, pen: .some(.red), fingerDraws: true)
+        view.layoutIfNeeded()
+        let page = try #require(find(PageView.self, in: view))
+        let canvas = try #require(find(PKCanvasView.self, in: view))
+        let staff = e.layout.pages[0].systems[0]
+        let from = CGPoint(x: staff.measures[0].contentX, y: staff.top)
+        let points = (0...12).map { i in
+            PKStrokePoint(location: canvas.convert(CGPoint(x: from.x + CGFloat(i) * 3, y: from.y), from: page), timeOffset: Double(i) / 60, size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        canvas.drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.monoline, color: .red), path: PKStrokePath(controlPoints: points, creationDate: .now))])
+        #expect(e.close())
+        let saved = try e.store.load(e.url)
+        #expect(saved.measures[0].scribbles?.map(\.ink) == [.red])
+        #expect(saved.parts[0].staves[0][0].voices[0].count == 4)
+        let drawn = try #require(e.layout.scribbles(page: 0, score: e.score).first?.points.first)
+        #expect(abs(drawn.x - from.x) < 1 && abs(drawn.y - from.y) < 1)
+        #expect(e.canUndoScribble)
+        e.eraseScribble(page: 0, from)
+        #expect(e.score.measures[0].scribbles == nil)
+        view.release()
+    }
+
+    @Test func driveAsksOnlyForItsOwnFiles() throws {
+        let d = DriveSync(store: ProjectStore(root: .temporaryDirectory))
+        let old = d.client
+        defer { d.client = old }
+        d.client = "qualquer"
+        #expect(!d.validClient)
+        d.client = " 123-abc.apps.googleusercontent.com\n"
+        #expect(d.validClient && d.scheme == "com.googleusercontent.apps.123-abc")
+        let items = try #require(URLComponents(url: d.loginURL(), resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(items.first { $0.name == "scope" }?.value == "https://www.googleapis.com/auth/drive.file")
+        #expect(items.first { $0.name == "code_challenge" }?.value?.count == 43)
+    }
 }

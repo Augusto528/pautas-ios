@@ -8,16 +8,20 @@ struct LibraryView: View {
     @State private var open: Editor?
     @State private var message: String?
     @State private var reception: Reception
+    @State private var reading: Reading?
+    @State private var drive: DriveSync
+    @Environment(\.scenePhase) private var phase
 
     init(store: ProjectStore) {
         self.store = store
         _reception = State(initialValue: Reception(store: store))
+        _drive = State(initialValue: DriveSync(store: store))
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            FolderView(store: store, folder: store.root, title: "Pautas", reception: reception, open: openProject)
-                .navigationDestination(for: URL.self) { FolderView(store: store, folder: $0, title: $0.lastPathComponent, reception: reception, open: openProject) }
+            FolderView(store: store, folder: store.root, title: "Pautas", reception: reception, drive: drive, reading: $reading, open: openProject)
+                .navigationDestination(for: URL.self) { FolderView(store: store, folder: $0, title: $0.lastPathComponent, reception: reception, drive: drive, reading: $reading, open: openProject) }
         }
         .modifier(Receiving(reception: reception, active: open == nil))
         .fullScreenCover(item: $open) { EditorView(editor: $0).modifier(Receiving(reception: reception)) }
@@ -25,10 +29,17 @@ struct LibraryView: View {
         .onAppear {
             reception.open = openProject
             // O que ainda não foi gravado precisa entrar na comparação.
-            reception.prepare = { open?.close() }
+            reception.prepare = {
+                open?.close()
+                reading?.editor.close()
+                reading = nil
+            }
+            // O que está aberto não pode mudar por baixo.
+            drive.isOpen = { url in [open?.url, reading?.editor.url].contains { $0?.standardizedFileURL == url.standardizedFileURL } }
             // A aberta foi substituída: a próxima gravação dela apagaria a que chegou.
             reception.replaced = { urls in if let e = open, urls.contains(where: { $0.standardizedFileURL == e.url.standardizedFileURL }) { openProject(e.url) } }
         }
+        .onChange(of: phase, initial: true) { if phase == .active, open == nil, reading == nil { drive.quietly() } }
         .alert("Não foi possível abrir", isPresented: .init(get: { message != nil }, set: { if !$0 { message = nil } })) {} message: { Text(message ?? "") }
         #if DEBUG
             .task {
@@ -53,6 +64,8 @@ private struct FolderView: View {
     let folder: URL
     let title: String
     let reception: Reception
+    let drive: DriveSync
+    @Binding var reading: Reading?
     let open: (URL) -> Void
 
     @State private var entries: [ProjectStore.Entry] = []
@@ -68,6 +81,12 @@ private struct FolderView: View {
     @State private var moving: ProjectStore.Entry?
     @State private var name = ""
     @State private var notice: (title: String, text: String)?
+
+    @State private var listing = false
+    @State private var syncing = false
+    @State private var query = ""
+    @State private var index: [(entry: ProjectStore.Entry, text: String)] = []
+    @AppStorage("ordem") private var byName = false
 
     private var isRoot: Bool { folder == store.root }
 
@@ -105,32 +124,84 @@ private struct FolderView: View {
                 if isRoot, !entries.isEmpty {
                     Menu("Enviar", systemImage: "square.and.arrow.up.on.square") {
                         Button("Escolher partituras", systemImage: "checklist") { sending = true }
-                        Button("Todas em um arquivo ZIP", systemImage: "doc.zipper") {
-                            zipping = true
-                            Task {
-                                let r = await Task.detached(priority: .userInitiated) { [store] in
-                                    Result { () throws -> (url: URL, failed: [String]) in
-                                        let url = URL.temporaryDirectory.appending(path: "pautas-biblioteca.zip")
-                                        let all = try store.exportAll()
-                                        try all.data.write(to: url)
-                                        return (url, all.failed)
-                                    }
-                                }.value
-                                zipping = false
-                                attempt {
-                                    let all = try r.get()
-                                    leaving = ExportItem(urls: [all.url], left: all.failed)
-                                }
-                            }
+                        Button("Todas em um ZIP de MusicXML", systemImage: "doc.zipper") { zip("pautas-biblioteca.zip") { try $0.exportAll() } }
+                        // Volumes, tamanho da pauta, anotações e repertórios só cabem no formato do app.
+                        Button("Backup completo", systemImage: "externaldrive") {
+                            zip("pautas-backup-\(Date.now.formatted(.iso8601.year().month().day())).zip") { try $0.backup() }
                         }
                     }
                     .tint(.white)
+                }
+                if isRoot {
+                    Button("Google Drive", systemImage: drive.busy ? "arrow.triangle.2.circlepath" : "arrow.triangle.2.circlepath.icloud") { syncing = true }.tint(.white)
+                    Button("Repertórios", systemImage: "music.note.list") { listing = true }.tint(.white)
                 }
             }
         }
     }
 
-    private var latest: ProjectStore.Entry? { entries.first { !$0.isFolder } }
+    private func zip(_ name: String, _ make: @escaping @Sendable (ProjectStore) throws -> (data: Data, failed: [String])) {
+        zipping = true
+        Task {
+            let r = await Task.detached(priority: .userInitiated) { [store] in
+                Result { () throws -> (url: URL, failed: [String]) in
+                    let url = URL.temporaryDirectory.appending(path: name)
+                    let all = try make(store)
+                    try all.data.write(to: url)
+                    return (url, all.failed)
+                }
+            }.value
+            zipping = false
+            attempt {
+                let all = try r.get()
+                leaving = ExportItem(urls: [all.url], left: all.failed)
+            }
+        }
+    }
+
+    private var latest: ProjectStore.Entry? { entries.filter { !$0.isFolder }.max { $0.modified < $1.modified } }
+
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// A busca olha todas as pastas; sem ela, aparece só esta.
+    private var shown: [ProjectStore.Entry] {
+        let words = ProjectStore.searchable(query).split(separator: " ")
+        let found = searching ? index.filter { i in words.allSatisfy(i.text.contains) }.map(\.entry) : entries
+        return found.sorted { a, b in
+            if a.isFolder != b.isFolder { return a.isFolder }
+            return byName ? a.name.localizedStandardCompare(b.name) == .orderedAscending : a.modified > b.modified
+        }
+    }
+
+    private var finder: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Título, compositor ou nome", text: $query).autocorrectionDisabled().submitLabel(.search).accessibilityLabel("Buscar")
+                if !query.isEmpty { Button("Limpar busca", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(.background.secondary, in: .capsule)
+            .frame(maxWidth: 420)
+            Spacer()
+            Menu {
+                Picker("Ordem", selection: $byName) {
+                    Text("Mais recentes").tag(false)
+                    Text("Nome").tag(true)
+                }
+            } label: { Label(byName ? "Nome" : "Mais recentes", systemImage: "arrow.up.arrow.down") }
+            .accessibilityLabel("Ordem")
+        }
+        .padding(.horizontal, 32)
+        .padding(.top, 22)
+        .task(id: query.isEmpty) { await reindex() }
+    }
+
+    private func reindex() async {
+        guard !query.isEmpty else { return index = [] }
+        index = await Task.detached(priority: .userInitiated) { [store] in store.index() }.value
+    }
 
     private var shelf: some View {
         ScrollView {
@@ -144,9 +215,11 @@ private struct FolderView: View {
                 }
                 .padding(.top, 60)
             }
+            if !entries.isEmpty { finder }
+            if searching, shown.isEmpty { ContentUnavailableView.search(text: query).padding(.top, 40) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 30, alignment: .top)], alignment: .leading, spacing: 34) {
-                Button { creating = true } label: { BlankSheet() }.buttonStyle(.plain)
-                ForEach(entries) { entry in card(entry).buttonStyle(.plain).contextMenu { menu(entry) } }
+                if !searching { Button { creating = true } label: { BlankSheet() }.buttonStyle(.plain) }
+                ForEach(shown) { entry in card(entry).buttonStyle(.plain).contextMenu { menu(entry) } }
             }
             .padding(32)
         }
@@ -164,6 +237,8 @@ private struct FolderView: View {
             }
         }
         .fullScreenCover(isPresented: $training) { TrainingView() }
+        .sheet(isPresented: $listing) { RepertoiresView(store: store, reading: $reading) }
+        .sheet(isPresented: $syncing) { DriveView(drive: drive) }
         .sheet(item: $moving) { entry in
             FolderPicker(store: store) { target in attempt { try store.move(entry.url, to: target) } }
         }
@@ -215,7 +290,10 @@ private struct FolderView: View {
         Button("Apagar", systemImage: "trash", role: .destructive) { deleting = entry }
     }
 
-    private func reload() { entries = (try? store.entries(in: folder)) ?? [] }
+    private func reload() {
+        entries = (try? store.entries(in: folder)) ?? []
+        if searching { Task { await reindex() } }
+    }
 
     private func attempt(_ action: () throws -> Void) {
         do { try action() } catch { notice = ("Algo deu errado", error.localizedDescription) }
@@ -229,6 +307,7 @@ private struct Card: View {
     let store: ProjectStore
     let entry: ProjectStore.Entry
     @State private var image: UIImage?
+    @State private var title = ""
     @State private var count = 0
 
     var body: some View {
@@ -243,7 +322,8 @@ private struct Card: View {
             }
             .aspectRatio(595.0 / 842, contentMode: .fit)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name).font(.system(.headline, design: .serif)).lineLimit(2)
+                // O nome do arquivo só aparece quando diz mais que o título, como em "Hino (2)".
+                Text(title.isEmpty || entry.name.hasPrefix(title) ? entry.name : title).font(.system(.headline, design: .serif)).lineLimit(2)
                 Text(entry.modified, format: .dateTime.day().month().year().hour().minute()).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -253,7 +333,9 @@ private struct Card: View {
                 count = (try? store.entries(in: entry.url).count) ?? 0
                 return
             }
-            image = await Task.detached(priority: .utility) { [store, entry] in thumbnail(store, entry.url) }.value
+            let page = await Task.detached(priority: .utility) { [store, entry] in (try? store.load(entry.url)).map { (thumbnail($0), $0.title) } }.value
+            image = page?.0
+            title = page?.1 ?? ""
         }
     }
 }
@@ -364,8 +446,7 @@ private struct Stage: View {
     }
 }
 
-private func thumbnail(_ store: ProjectStore, _ url: URL) -> UIImage? {
-    guard let score = try? store.load(url) else { return nil }
+private func thumbnail(_ score: Score) -> UIImage {
     let layout = ScoreLayout(score.opening(80))
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
@@ -410,7 +491,7 @@ struct NewScoreView: View {
 
     private var score: Score {
         var s = Score(
-            title: title.isEmpty ? "Sem título" : title, composer: composer, instruments: instruments.map(Instrument.with), measureCount: measures,
+            title: title, composer: composer, instruments: instruments.map(Instrument.with), measureCount: measures,
             time: TimeSignature(beats, unit), key: KeySignature(fifths), tempo: Tempo(bpm: bpm))
         s.landscape = landscape
         return s

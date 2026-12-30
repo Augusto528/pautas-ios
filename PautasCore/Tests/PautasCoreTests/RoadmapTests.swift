@@ -196,7 +196,7 @@ import Testing
         s.title = "CANÇÃO"
         let changed = Zip.archive([("Canção.musicxml", MusicXML.export(s))])
         (m, r, _) = try arrive(changed)
-        #expect(m.twins.values.map(\.same) == [false] && r.added.map(\.lastPathComponent) == ["Canção (2).pautas"])
+        #expect(m.twins.values.map(\.same) == [false] && r.added.map(\.lastPathComponent) == ["CANÇÃO (2).pautas"])
         #expect(try b.load(r.added[0]).title == "CANÇÃO (2)")
         try FileManager.default.removeItem(at: r.added[0])
         // Substituir guarda a anterior nas versões.
