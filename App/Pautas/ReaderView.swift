@@ -200,6 +200,7 @@ final class ReaderCanvas: UIView, PKCanvasViewDelegate {
             editor.commitInk = { [weak self] in self?.commit() }
             self.revision = -1
         }
+        if (pen == nil) != (self.pen == nil) { setNeedsLayout() }
         let changed = revision != self.revision || first != self.first || spread != self.spread
         (self.revision, self.first, self.spread, self.pen) = (revision, first, spread, pen)
         let draws = pen.map { $0 != nil } ?? false
@@ -238,22 +239,26 @@ final class ReaderCanvas: UIView, PKCanvasViewDelegate {
         layoutIfNeeded()
     }
 
+    /// Anotando, a página desce para o alto dela não ficar atrás dos botões.
+    private var area: CGRect { bounds.inset(by: UIEdgeInsets(top: pen == nil ? 0 : safeAreaInsets.top + 66, left: 0, bottom: 0, right: 0)) }
+
     private var scale: CGFloat {
         guard let size = editor?.layout.pageSize, bounds.width > 0 else { return 1 }
-        return min((bounds.width - 8 * CGFloat(spread + 1)) / (size.width * CGFloat(spread)), (bounds.height - 12) / size.height)
+        return min((bounds.width - 8 * CGFloat(spread + 1)) / (size.width * CGFloat(spread)), (area.height - 12) / size.height)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let size = editor?.layout.pageSize, bounds.width > 0 else { return }
         canvas.frame = bounds
+        let area = area
         let k = scale
         let step = size.width * k + 8
         let left = bounds.midX - step * CGFloat(views.count - 1) / 2
         for (n, v) in views.enumerated() {
             v.view.bounds = CGRect(origin: .zero, size: size)
             v.view.transform = CGAffineTransform(scaleX: k, y: k)
-            v.view.center = CGPoint(x: left + CGFloat(n) * step, y: bounds.midY)
+            v.view.center = CGPoint(x: left + CGFloat(n) * step, y: area.midY)
             v.view.contentScaleFactor = k * traitCollection.displayScale
         }
         updatePen()

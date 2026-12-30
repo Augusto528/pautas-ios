@@ -136,7 +136,7 @@ extension Scribble.Ink {
     }
     var color: UIColor {
         switch self {
-        case .black: UIColor(named: "Tinta") ?? .black
+        case .black: .black
         case .red: UIColor(red: 0.80, green: 0.13, blue: 0.16, alpha: 1)
         case .blue: UIColor(red: 0.10, green: 0.33, blue: 0.76, alpha: 1)
         case .marker: UIColor(red: 1, green: 0.84, blue: 0.10, alpha: 0.42)

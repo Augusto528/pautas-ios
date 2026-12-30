@@ -53,7 +53,7 @@ struct EditorView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { wide = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1200 } action: { wide = $0 }
         // Na leitura, as setas e o espaço viram a página.
         .background { if reading == nil { shortcuts } }
         .fullScreenCover(item: $reading) { ReaderView(reading: $0) }
@@ -114,8 +114,8 @@ struct EditorView: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             PlayControls(editor: editor)
-            Button("Ler", systemImage: "book") { reading = Reading(editor) }.named(wide)
-            Menu("Partes", systemImage: "rectangle.stack") {
+            Button { reading = Reading(editor) } label: { NamedIcon("Ler", "book", wide) }
+            Menu {
                 Button("Grade completa", systemImage: "square.stack.3d.up") { editor.show(nil) }.disabled(editor.visibleParts == nil)
                 if editor.score.parts.count > 1 {
                     Menu("Só uma", systemImage: "person") {
@@ -132,11 +132,10 @@ struct EditorView: View {
                 if editor.score.parts.contains(where: { $0.instrument.transposeSemitones % 12 != 0 }) {
                     Toggle("Em sons reais", isOn: .init(get: { editor.score.concert == true }, set: { on in editor.edit { $0.setConcert(on) } }))
                 }
-            }
-            .named(wide)
-            Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }.named(wide)
-            Button("Compasso", systemImage: "ruler") { sheet = .measure }.named(wide)
-            Menu("Compartilhar", systemImage: "square.and.arrow.up") {
+            } label: { NamedIcon("Partes", "rectangle.stack", wide) }
+            Button { sheet = .parts } label: { NamedIcon("Instrumentos", "slider.vertical.3", wide) }
+            Button { sheet = .measure } label: { NamedIcon("Compasso", "ruler", wide) }
+            Menu {
                 Button("PDF", systemImage: "doc.richtext") { exportPDF([(editor.visibleParts.map { $0.map { editor.score.parts[$0].name }.joined(separator: ", ") }, [editor.visibleParts])]) }
                 if editor.score.parts.count > 1 {
                     // Numeradas, porque duas partes podem ter o mesmo nome.
@@ -146,9 +145,8 @@ struct EditorView: View {
                 Button("MusicXML", systemImage: "music.note.list") { exportData("musicxml") { MusicXML.export($0) } }
                 Button("MIDI", systemImage: "pianokeys") { exportData("mid") { MIDIFile.export($0) } }
                 Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
-            }
-            .named(wide)
-            Menu("Mais", systemImage: "ellipsis.circle") {
+            } label: { NamedIcon("Compartilhar", "square.and.arrow.up", wide) }
+            Menu {
                 Section {
                     Button("Transpor partitura", systemImage: "arrow.up.arrow.down") { sheet = .transpose }
                     Button("Título e página", systemImage: "doc.text") { sheet = .info }
@@ -159,8 +157,7 @@ struct EditorView: View {
                     Button("Versões", systemImage: "clock.arrow.circlepath") { sheet = .versions }
                     Button("Escrita à mão", systemImage: "scribble.variable") { sheet = .handwriting }
                 }
-            }
-            .named(wide)
+            } label: { NamedIcon("Mais", "ellipsis.circle", wide) }
         }
     }
 
@@ -513,17 +510,31 @@ private struct NotationBar: View {
     }
 }
 
-/// Ícone com o nome embaixo, para os botões da barra de cima.
-private struct NamedIcon: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 2) {
-            configuration.icon.font(.system(size: 17)).frame(height: 20).accessibilityHidden(true)
-            configuration.title.font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize()
-        }
-        .padding(.horizontal, 2)
-    }
-}
+/// Ícone da barra de cima, com o nome embaixo quando há espaço. A barra ignora `labelStyle`, por isso o rótulo é montado aqui.
+private struct NamedIcon: View {
+    let name: String
+    let symbol: String
+    let wide: Bool
 
-extension View {
-    @ViewBuilder fileprivate func named(_ on: Bool) -> some View { if on { labelStyle(NamedIcon()) } else { labelStyle(.iconOnly) } }
+    init(_ name: String, _ symbol: String, _ wide: Bool) {
+        self.name = name
+        self.symbol = symbol
+        self.wide = wide
+    }
+
+    var body: some View {
+        Group {
+            if wide {
+                VStack(spacing: 1) {
+                    Image(systemName: symbol).font(.system(size: 16)).frame(height: 19)
+                    Text(name).font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize()
+                }
+                .padding(.horizontal, 3)
+            } else {
+                Image(systemName: symbol)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+    }
 }

@@ -175,7 +175,8 @@ final class InterfaceTests: XCTestCase {
         app.alerts.buttons["Criar"].tap()
         XCTAssert(app.buttons["Acrescentar partituras"].waitForExistence(timeout: 5))
         app.buttons["Acrescentar partituras"].firstMatch.tap()
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demonstração")).firstMatch
+        // O cartão da biblioteca, atrás das telas, tem o mesmo nome.
+        let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Demonstração")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 10))
         row.tap()
         app.buttons["Acrescentar"].firstMatch.tap()
