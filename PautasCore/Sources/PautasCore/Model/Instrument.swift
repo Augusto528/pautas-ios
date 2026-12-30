@@ -105,7 +105,16 @@ public struct Instrument: Identifiable, Hashable, Sendable {
     public func soundingMidi(_ written: Pitch) -> Int {
         guard isPercussion else { return max(0, min(127, written.midi + transposeSemitones)) }
         if let n = Instrument.drumMap[written.step] { return n }
-        return Instrument.drumMap.min { abs($0.key - written.step) < abs($1.key - written.step) }?.value ?? 38
+        // O empate se decide pela posição, porque a ordem do dicionário muda a cada abertura do app.
+        return Instrument.drumMap.min { (abs($0.key - written.step), $0.key) < (abs($1.key - written.step), $1.key) }?.value ?? 38
+    }
+
+    /// Sons do General MIDI sem posição própria e a peça mais parecida.
+    private static let similarDrums = [35: 36, 37: 38, 39: 38, 40: 38, 43: 41, 47: 45, 50: 48, 52: 49, 53: 51, 55: 49, 57: 49, 59: 51]
+
+    static func drumStep(_ midi: Int) -> Int {
+        let sound = similarDrums[midi] ?? midi
+        return drumMap.min { (abs($0.value - sound), $0.key) < (abs($1.value - sound), $1.key) }!.key
     }
 
     func usesCross(_ written: Pitch) -> Bool { isPercussion && Instrument.cymbals.contains(soundingMidi(written)) }

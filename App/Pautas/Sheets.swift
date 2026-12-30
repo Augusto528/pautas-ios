@@ -101,13 +101,20 @@ struct MeasureView: View {
                         editor.paste()
                         dismiss()
                     }
-                    Button("Inserir compasso antes") { editor.edit { $0.insertMeasures(1, at: m) } }
-                    Button("Inserir compasso depois") { editor.edit { $0.insertMeasures(1, at: m + 1) } }
+                    Button("Inserir compasso antes") {
+                        saveRehearsal()
+                        insert(at: m)
+                        load()
+                    }
+                    Button("Inserir compasso depois") { insert(at: m + 1) }
                     Button("Acrescentar 8 no fim") { editor.edit { $0.appendMeasures(8) } }
                     Stepper(
                         "Largura extra para escrever: \(Int(info.extraSpace ?? 0))",
                         value: .init(get: { info.extraSpace ?? 0 }, set: { v in editor.edit { $0.measures[m].extraSpace = v == 0 ? nil : v } }), in: 0...40, step: 4)
-                    Button("Apagar compasso", role: .destructive) { editor.edit { $0.deleteMeasures(m...m) } }
+                    Button("Apagar compasso", role: .destructive) {
+                        editor.edit { $0.deleteMeasures(m...m) }
+                        load()
+                    }
                 }
                 Section("Fórmula e armadura") {
                     TimePicker(beats: $beats, unit: $unit)
@@ -168,25 +175,40 @@ struct MeasureView: View {
                         ForEach(Landmark.jumps, id: \.self) { Text($0.name).tag(Landmark?.some($0)) }
                     }
                     TextField("Letra de ensaio", text: $rehearsal)
-                        .onSubmit { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
+                        .onSubmit(saveRehearsal)
                 }
             }
             .sheet(isPresented: $newClef) { ClefView(editor: editor, at: editor.cursor) }
             .onDesk()
             .navigationTitle("Compasso \(m + 1)")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") {
-                if rehearsal != info.rehearsal ?? "" { editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal } }
+                saveRehearsal()
                 dismiss()
             } } }
-            .onAppear {
-                let t = editor.score.time(at: m)
-                beats = t.beats
-                unit = t.unit
-                let tempo = editor.score.measures[...m].last { $0.tempo != nil }?.tempo
-                bpm = tempo?.quartersPerMinute.rounded() ?? 100
-                tempoText = info.tempo?.text ?? ""
-                rehearsal = info.rehearsal ?? ""
-            }
+            .onAppear(perform: load)
+        }
+    }
+
+    /// Os campos valem para o compasso do cursor, que passa a ser outro ao inserir antes ou apagar.
+    private func load() {
+        let t = editor.score.time(at: m)
+        beats = t.beats
+        unit = t.unit
+        let tempo = editor.score.measures[...m].last { $0.tempo != nil }?.tempo
+        bpm = tempo?.quartersPerMinute.rounded() ?? 100
+        tempoText = info.tempo?.text ?? ""
+        rehearsal = info.rehearsal ?? ""
+    }
+
+    private func saveRehearsal() {
+        guard rehearsal != info.rehearsal ?? "" else { return }
+        editor.edit { $0.measures[m].rehearsal = rehearsal.isEmpty ? nil : rehearsal }
+    }
+
+    private func insert(at index: Int) {
+        editor.edit {
+            $0.insertMeasures(1, at: index)
+            $0.dropBrokenTies()
         }
     }
 

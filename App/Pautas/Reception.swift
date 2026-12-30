@@ -23,7 +23,10 @@ import UniformTypeIdentifiers
         guard !busy, !urls.isEmpty else { return }
         // Já está na biblioteca: abre no lugar.
         let home = store.root.standardizedFileURL.path + "/"
-        if urls.count == 1, urls[0].pathExtension == ProjectStore.fileExtension, urls[0].standardizedFileURL.path.hasPrefix(home) { return open(urls[0]) }
+        if urls.count == 1, urls[0].pathExtension == ProjectStore.fileExtension, urls[0].standardizedFileURL.path.hasPrefix(home) {
+            prepare()
+            return open(urls[0])
+        }
         busy = true
         self.folder = folder
         prepare()

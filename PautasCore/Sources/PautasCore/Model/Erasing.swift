@@ -113,5 +113,6 @@ extension Score {
             }
         }
         measures.remove(at: next)
+        dropBrokenTies()
     }
 }

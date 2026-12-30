@@ -94,6 +94,19 @@ public struct Event: Codable, Hashable, Identifiable, Sendable {
         notes.append(note)
         notes.sort { $0.pitch.step < $1.pitch.step }
     }
+
+    /// Fá e Fá♯ juntos ocupariam a mesma cabeça: o segundo passa a Sol♭. Repetidas somem.
+    mutating func separateHeads() {
+        var out: [Note] = []
+        for var n in notes.sorted(by: { $0.pitch.midi < $1.pitch.midi }) where !out.contains(where: { $0.pitch == n.pitch }) {
+            var p = n.pitch
+            while out.contains(where: { $0.pitch.step == p.step }), p.alter > -2 { p = p.respelled(by: 1) }
+            // Sem grafia possível, fica como estava, para não perder a nota.
+            if p.alter >= -2 { n.pitch = p }
+            out.append(n)
+        }
+        notes = out.sorted { $0.pitch.step < $1.pitch.step }
+    }
 }
 
 /// Mudança de clave depois do início do compasso.

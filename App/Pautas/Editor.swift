@@ -40,7 +40,7 @@ final class Editor {
     @ObservationIgnored private var previousTool: Tool = .pen
     var voice = 0
     /// Partes visíveis. Nulo = grade completa.
-    var visibleParts: [Int]? { didSet { relayout() } }
+    private(set) var visibleParts: [Int]? { didSet { relayout() } }
 
     private(set) var selection: Set<UUID> = []
     /// Altura escolhida dentro de um acorde.
@@ -142,6 +142,15 @@ final class Editor {
         scheduleSave()
     }
 
+    /// Escolhe as partes à vista. A tinta que espera foi escrita sobre a página atual, e a seleção não pode guardar notas escondidas.
+    func show(_ parts: [Int]?) {
+        commitInk()
+        visibleParts = parts
+        selection = selection.filter { layout.event($0) != nil }
+        if selection.isEmpty { selectedStep = nil }
+        if let parts, !parts.contains(cursor.part), let first = parts.first { cursor = Cursor(part: first, measure: cursor.measure) }
+    }
+
     // shortcut: diagrama tudo a cada edição; se passar de ~50 ms em obras grandes, refazer só os sistemas alterados.
     private func relayout() {
         layout = ScoreLayout(score, parts: visibleParts)
@@ -198,6 +207,7 @@ final class Editor {
     }
 
     func restore(_ version: ProjectStore.Version) {
+        commitInk()
         do {
             var old = try store.load(version.url)
             old.id = score.id
@@ -508,9 +518,11 @@ final class Editor {
         relayout()
     }
 
-    func endDrag(steps: Int, cancelled: Bool) {
+    func endDrag(cancelled: Bool) {
         guard let origin = dragOrigin else { return }
         dragOrigin = nil
+        // As notas foram até o último aviso do arrasto, e não até onde o dedo saiu.
+        let steps = dragSteps
         dragSteps = 0
         let moved = score
         score = origin
@@ -549,12 +561,14 @@ final class Editor {
 
     func togglePlay() {
         if player.isPlaying { return player.stop() }
-        // Continua de onde parou, a não ser que o cursor tenha sido movido.
+        commitInk()
+        // Continua de onde parou.
         player.play(score, from: player.tick)
         if let e = player.error { message = e }
     }
 
     func playFromCursor() {
+        commitInk()
         let p = Performance(score)
         let bar = p.bars.first { $0.measure == cursor.measure }
         player.play(score, from: (bar?.start ?? 0) + min(cursor.tick, bar?.length ?? 0))

@@ -224,7 +224,7 @@ public enum MIDIFile {
                     guard i + count <= end else { throw ImportError.invalid("O arquivo MIDI está incompleto.") }
                     let payload = bytes[i..<i + count].map(Int.init)
                     i += count
-                    if type == 0x03 { name = String(decoding: payload.map(UInt8.init), as: UTF8.self) }
+                    if type == 0x03 { name = String(bytes: payload.map(UInt8.init), encoding: .utf8) ?? String(bytes: payload.map(UInt8.init), encoding: .isoLatin1) ?? "" }
                     if type == 0x51, count == 3 {
                         let us = payload[0] << 16 | payload[1] << 8 | payload[2]
                         if us > 0 { tempos.append((now, 60_000_000 / Double(us))) }
@@ -358,8 +358,7 @@ public enum MIDIFile {
                 let b = min(span.end, start + capacity)
                 let pitches = span.midis.map { midi -> Pitch in
                     if instrument.isPercussion {
-                        let step = Instrument.drumMap.min { abs($0.value - midi) < abs($1.value - midi) }!.key
-                        return Pitch(step: step)
+                        return Pitch(step: Instrument.drumStep(midi))
                     }
                     return Pitch.spelled(midi: midi - instrument.transposeSemitones, key: key)
                 }
@@ -387,6 +386,7 @@ public enum MIDIFile {
                         if durations.isEmpty { durations = [Duration(.sixteenth)] }
                     }
                     var event = Event(durations[0], pitches: pitches)
+                    event.separateHeads()
                     if instrument.isPercussion == false, piece < span.end {
                         for i in event.notes.indices { event.notes[i].tied = true }
                     }

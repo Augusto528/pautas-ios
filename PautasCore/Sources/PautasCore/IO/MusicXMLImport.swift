@@ -184,7 +184,8 @@ extension MusicXML {
                             let tied = note.tied
                             for i in stride(from: c.first, through: last, by: 1) {
                                 note.tied = i < last ? true : tied
-                                score.parts[part].staves[c.staff][m].voices[c.voice][i].add(note)
+                                score.parts[part].staves[c.staff][m].voices[c.voice][i].notes.append(note)
+                                score.parts[part].staves[c.staff][m].voices[c.voice][i].separateHeads()
                             }
                         }
                         continue

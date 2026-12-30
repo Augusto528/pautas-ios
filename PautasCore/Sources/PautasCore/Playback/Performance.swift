@@ -165,6 +165,11 @@ public struct Performance: Sendable {
             let marks = info.landmarks ?? []
             if let ending = info.ending, jump == nil ? !ending.contains(pass) : !isLastEnding(m) {
                 m += 1
+                // Depois das casas começa um trecho novo.
+                if m < measures.count, measures[m].ending == nil {
+                    pass = 1
+                    start = m
+                }
                 continue
             }
             out.append(m)
@@ -178,7 +183,9 @@ public struct Performance: Sendable {
                 continue
             }
             if let times = info.repeatEnd {
-                if pass < times {
+                // Com 3ª casa em diante, toca-se tantas vezes quantas forem as casas.
+                let more = info.ending != nil && m + 1 < measures.count && measures[m + 1].ending?.contains(pass + 1) == true
+                if pass < times || more {
                     pass += 1
                     m = start
                     continue

@@ -94,9 +94,12 @@ final class Player {
             tick = start
             isPlaying = true
             error = nil
-            timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.update() }
             }
+            // No modo comum o cursor continua andando enquanto a página rola.
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
         } catch {
             self.error = "Não foi possível tocar: \(error.localizedDescription)"
             stop()

@@ -368,8 +368,8 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         let steps = Int((-g.translation(in: content).y / (layout.space / 2)).rounded())
         switch g.state {
         case .changed: editor.drag(steps: steps)
-        case .ended: editor.endDrag(steps: steps, cancelled: false)
-        case .cancelled, .failed: editor.endDrag(steps: 0, cancelled: true)
+        case .ended: editor.endDrag(cancelled: false)
+        case .cancelled, .failed: editor.endDrag(cancelled: true)
         default: break
         }
     }
