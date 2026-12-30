@@ -54,6 +54,12 @@ public struct Performance: Sendable {
             Performance.play(score, part: p, linear: linear, into: &perMeasure, fermatas: &fermatas)
         }
 
+        if score.swing == true {
+            for m in score.measures.indices where !score.time(at: m).isCompound {
+                perMeasure[m] = Performance.swung(perMeasure[m], shift: max(0, score.time(at: m).ticks - lengths[m]))
+            }
+        }
+
         var tempo = 100.0
         for bar in bars {
             // Em uma repetição volta a valer o andamento daquele ponto da partitura.
@@ -79,6 +85,25 @@ public struct Performance: Sendable {
         playChords(score)
     }
 
+    /// Balanço de 2 para 1. Só muda os tempos feitos de colcheias: tercinas e semicolcheias ficam como estão.
+    private static func swung(_ notes: [PlayedNote], shift: Int) -> [PlayedNote] {
+        let q = ticksPerQuarter
+        var other = Set<[Int]>()
+        for n in notes where (n.start + shift) % q != 0 && (n.start + shift) % q != q / 2 { other.insert([n.part, (n.start + shift) / q]) }
+        return notes.map { n in
+            func moved(_ t: Int) -> Int {
+                let (beat, f) = ((t + shift) / q, (t + shift) % q)
+                guard !other.contains([n.part, beat]) else { return t }
+                return beat * q - shift + (f < q / 2 ? f * 4 / 3 : q * 2 / 3 + (f - q / 2) * 2 / 3)
+            }
+            var n = n
+            let end = moved(n.start + n.length)
+            n.start = moved(n.start)
+            n.length = max(1, end - n.start)
+            return n
+        }
+    }
+
     /// Cada cifra é atacada de novo a cada compasso.
     private mutating func playChords(_ score: Score) {
         // A cifra vale até a próxima, de qualquer pauta: duas harmonias não soam juntas.
@@ -92,6 +117,10 @@ public struct Performance: Sendable {
                 }
             }
             marks.sort { $0.tick < $1.tick }
+            // A cifra no contratempo acompanha a melodia balançada.
+            if score.swing == true, !score.time(at: bar.measure).isCompound {
+                for i in marks.indices where marks[i].tick % ticksPerQuarter == ticksPerQuarter / 2 { marks[i].tick += ticksPerQuarter / 6 }
+            }
             if marks.first?.tick != 0, let current { marks.insert((0, current.part, current.midi), at: 0) }
             for (i, c) in marks.enumerated() {
                 let end = i + 1 < marks.count ? marks[i + 1].tick : bar.length

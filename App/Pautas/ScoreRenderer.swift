@@ -78,6 +78,20 @@ enum ScoreRenderer {
         ctx.restoreGState()
     }
 
+    static func draw(_ marks: [(measure: Int, mark: Scribble, points: [CGPoint])], space: CGFloat, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        for m in marks where !m.points.isEmpty {
+            ctx.setStrokeColor(m.mark.ink.color.cgColor)
+            ctx.setLineWidth(m.mark.ink.width * space)
+            // Um ponto sozinho também aparece.
+            ctx.addLines(between: m.points.count > 1 ? m.points : [m.points[0], m.points[0]])
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
     private static func glyph(_ g: Glyph, _ font: CTFont) -> CGGlyph? {
         var chars = Array(g.string.utf16)
         var glyphs = [CGGlyph](repeating: 0, count: chars.count)
@@ -92,15 +106,42 @@ enum ScoreRenderer {
         return UIFont(descriptor: d, size: size)
     }
 
-    static func pdf(_ score: Score, parts: [Int]? = nil) -> Data {
-        let layout = ScoreLayout(score, parts: parts)
+    static func pdf(_ score: Score, parts: [Int]? = nil) -> Data { pdf(score, sets: [parts]) }
+
+    /// Um documento com uma ou mais formações, uma depois da outra.
+    static func pdf(_ score: Score, sets: [[Int]?]) -> Data {
+        // Parte avulsa sai sempre como o músico lê.
+        let layouts = sets.map { ScoreLayout($0?.count == 1 ? score.transposed() : score, parts: $0) }
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: score.title, kCGPDFContextAuthor as String: score.composer, kCGPDFContextCreator as String: "Pautas"]
-        return UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: layout.pageSize), format: format).pdfData { ctx in
-            for page in layout.pages {
-                ctx.beginPage()
-                draw(page, space: layout.space, in: ctx.cgContext)
+        return UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: layouts[0].pageSize), format: format).pdfData { ctx in
+            for layout in layouts {
+                for page in layout.pages {
+                    ctx.beginPage()
+                    draw(page, space: layout.space, in: ctx.cgContext)
+                }
             }
         }
     }
+}
+
+extension Scribble.Ink {
+    var name: String {
+        switch self {
+        case .black: "Preto"
+        case .red: "Vermelho"
+        case .blue: "Azul"
+        case .marker: "Marca-texto"
+        }
+    }
+    var color: UIColor {
+        switch self {
+        case .black: UIColor(named: "Tinta") ?? .black
+        case .red: UIColor(red: 0.80, green: 0.13, blue: 0.16, alpha: 1)
+        case .blue: UIColor(red: 0.10, green: 0.33, blue: 0.76, alpha: 1)
+        case .marker: UIColor(red: 1, green: 0.84, blue: 0.10, alpha: 0.42)
+        }
+    }
+    /// Em espaços da pauta.
+    var width: CGFloat { self == .marker ? 2.2 : 0.3 }
 }

@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
     var notice: (title: String, text: String)?
     private(set) var busy = false
     private var failed: [String] = []
+    /// Um backup traz também os repertórios.
+    private var zips: [Data] = []
     private var folder = URL.temporaryDirectory
 
     @ObservationIgnored private let store: ProjectStore
@@ -31,12 +33,13 @@ import UniformTypeIdentifiers
         self.folder = folder
         prepare()
         Task {
-            let r = await Task.detached(priority: .userInitiated) { [store] () -> (failed: [String], match: Result<ScoreMatch, any Error>) in
+            let r = await Task.detached(priority: .userInitiated) { [store] () -> (failed: [String], zips: [Data], match: Result<ScoreMatch, any Error>) in
                 let read = Importer.read(urls)
-                return (read.failed, Result { try ScoreMatch(read.scores, existing: read.scores.isEmpty ? [] : store.library()) })
+                return (read.failed, read.zips, Result { try ScoreMatch(read.scores, existing: read.scores.isEmpty ? [] : store.library()) })
             }.value
             busy = false
             failed = r.failed
+            zips = r.zips
             do {
                 let m = try r.match.get()
                 if m.twins.isEmpty { try finish(m, [:]) } else { match = m }
@@ -54,6 +57,8 @@ import UniformTypeIdentifiers
     private func finish(_ m: ScoreMatch, _ choices: [UUID: ScoreMatch.Choice]) throws {
         defer { NotificationCenter.default.post(name: .libraryChanged, object: nil) }
         let r = try store.receive(m, choices, into: folder)
+        for z in zips { try store.receiveRepertoires(z) }
+        zips = []
         let warnings = m.scores.flatMap(\.warnings)
         if m.scores.count == 1, failed.isEmpty, warnings.isEmpty, let url = r.added.first ?? r.replaced.first ?? m.twins.values.first?.other.url { return open(url) }
         replaced(r.replaced)
@@ -73,8 +78,8 @@ enum Importer {
     static let types: [UTType] = [.init(filenameExtension: "pautas"), .init(filenameExtension: "musicxml"), .init(filenameExtension: "mxl"), .xml, .midi, .zip].compactMap { $0 }
 
     /// Lê os arquivos escolhidos, sem alterar os originais. Uma pasta vale pelos arquivos dela.
-    static func read(_ urls: [URL]) -> (scores: [TravelingScore], failed: [String]) {
-        var out: (scores: [TravelingScore], failed: [String]) = ([], [])
+    static func read(_ urls: [URL]) -> (scores: [TravelingScore], failed: [String], zips: [Data]) {
+        var out: (scores: [TravelingScore], failed: [String], zips: [Data]) = ([], [], [])
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -83,6 +88,7 @@ enum Importer {
                 let r = read(files.filter { ["pautas", "musicxml", "mxl", "xml", "mid", "midi", "zip"].contains($0.pathExtension.lowercased()) })
                 out.scores += r.scores
                 out.failed += r.failed
+                out.zips += r.zips
                 continue
             }
             do {
@@ -91,6 +97,7 @@ enum Importer {
                 // Um arquivo do Drive ou do iCloud pode ainda não ter sido baixado.
                 NSFileCoordinator().coordinate(readingItemAt: url, error: &problem) { at in data = Result { try Data(contentsOf: at) } }
                 if let problem { throw problem }
+                if url.pathExtension.lowercased() == "zip" { out.zips.append(try data.get()) }
                 let r = try TravelingScore.read(url.lastPathComponent, data.get(), modified: (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate)
                 out.scores += r.scores
                 out.failed += r.failed

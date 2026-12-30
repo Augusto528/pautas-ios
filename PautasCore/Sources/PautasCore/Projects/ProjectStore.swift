@@ -55,6 +55,8 @@ public struct ProjectStore: Sendable {
             throw ImportError.invalid("O projeto está danificado e não pôde ser aberto.")
         }
         score.moveOldChords()
+        // Até a 2.0 era gravado como título e saía impresso.
+        if score.title == "Sem título" { score.title = "" }
         try score.validate()
         return score
     }
@@ -77,15 +79,40 @@ public struct ProjectStore: Sendable {
     public func duplicate(_ url: URL) throws -> URL {
         var score = try load(url)
         score.id = UUID()
-        score.title += " (cópia)"
+        score.title = (score.title.isEmpty ? url.deletingPathExtension().lastPathComponent : score.title) + " (cópia)"
         return try create(score, in: url.deletingLastPathComponent())
     }
 
+    /// O nome do arquivo e o título da partitura são sempre o mesmo.
     public func rename(_ entry: Entry, to name: String) throws -> URL {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !entry.isFolder, !title.isEmpty, var score = try? load(entry.url), score.title != title {
+            score.title = title
+            try save(score, to: entry.url)
+        }
         let target = freeURL(name, in: entry.url.deletingLastPathComponent(), isFolder: entry.isFolder, ignoring: entry.url)
         if target != entry.url { try FileManager.default.moveItem(at: entry.url, to: target) }
         return target
     }
+
+    /// Dá ao arquivo o nome do título.
+    public func follow(title: String, _ url: URL) throws -> URL {
+        guard !title.isEmpty else { return url }
+        let target = freeURL(title, in: url.deletingLastPathComponent(), isFolder: false, ignoring: url)
+        if target.standardizedFileURL != url.standardizedFileURL { try FileManager.default.moveItem(at: url, to: target) }
+        return target
+    }
+
+    /// Todas as partituras, com o texto em que a busca procura: nome, título, subtítulo e compositor.
+    public func index() -> [(entry: Entry, text: String)] {
+        folders().flatMap { (try? entries(in: $0)) ?? [] }.filter { !$0.isFolder }.map { e in
+            let s = try? load(e.url)
+            return (e, Self.searchable([e.name, s?.title, s?.subtitle, s?.composer].compactMap { $0 }.joined(separator: " ")))
+        }
+    }
+
+    /// Sem acentos nem maiúsculas.
+    public static func searchable(_ text: String) -> String { text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) }
 
     public func move(_ url: URL, to folder: URL) throws {
         let isFolder = url.pathExtension != Self.fileExtension
@@ -101,6 +128,11 @@ public struct ProjectStore: Sendable {
 
     /// Um ZIP com `pasta/título.musicxml` para cada partitura, que o iPad e o Android leem. `failed` são as que não puderam ser lidas.
     public func exportAll() throws -> (data: Data, failed: [String]) {
+        let out = try pack { (".musicxml", MusicXML.export($0)) }
+        return (Zip.archive(out.files), out.failed)
+    }
+
+    func pack(_ make: (Score) throws -> (ext: String, data: Data)) throws -> (files: [(name: String, data: Data)], failed: [String]) {
         let base = root.standardizedFileURL.path + "/"
         var files: [(name: String, data: Data)] = []
         var failed: [String] = []
@@ -111,15 +143,16 @@ public struct ProjectStore: Sendable {
                     failed.append(e.name)
                     continue
                 }
-                files.append(((path.hasPrefix(base) ? String(path.dropFirst(base.count)) : e.name) + ".musicxml", MusicXML.export(score)))
+                let made = try make(score)
+                files.append(((path.hasPrefix(base) ? String(path.dropFirst(base.count)) : e.name) + made.ext, made.data))
             }
         }
-        return (Zip.archive(files), failed)
+        return (files, failed)
     }
 
     // MARK: Versões
 
-    private func versionsURL(_ score: Score) -> URL? {
+    func versionsURL(_ score: Score) -> URL? {
         score.id.map { root.appendingPathComponent(Self.versionsFolder).appendingPathComponent($0.uuidString) }
     }
 

@@ -12,6 +12,9 @@ struct EditorView: View {
     @State private var exporting = false
     @State private var textField: TextKind?
     @State private var text = ""
+    @State private var reading: Reading?
+    /// Com espaço, os botões de cima mostram o nome.
+    @State private var wide = false
 
     enum SheetKind: String, Identifiable {
         case parts, measure, info, versions, handwriting, clef, lyrics, grace, correction, transpose
@@ -46,11 +49,19 @@ struct EditorView: View {
                         textField = kind
                     } show: { sheet = $0 }
                 }
-                .navigationTitle(editor.score.title)
+                .navigationTitle(editor.score.title.isEmpty ? "Sem título" : editor.score.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
         }
-        .background { shortcuts }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { wide = $0 }
+        // Na leitura, as setas e o espaço viram a página.
+        .background { if reading == nil { shortcuts } }
+        .fullScreenCover(item: $reading) { ReaderView(reading: $0) }
+        .onAppear {
+            editor.checkClip()
+            Keyboard.shared.play = { [weak editor] in editor?.strike($0) }
+            Keyboard.shared.start()
+        }
         .sheet(item: $sheet) { kind in
             switch kind {
             case .parts: PartsView(editor: editor)
@@ -86,7 +97,7 @@ struct EditorView: View {
         .alert("Pautas", isPresented: .init(get: { editor.message != nil }, set: { if !$0 { editor.message = nil } })) {} message: { Text(editor.message ?? "") }
         .overlay { if exporting { ProgressView("Gerando áudio").padding(28).background(.regularMaterial, in: .rect(cornerRadius: 14)) } }
         // Sair do app a qualquer momento não pode perder trabalho.
-        .onChange(of: phase) { if phase != .active { editor.suspend() } }
+        .onChange(of: phase) { if phase != .active { editor.suspend() } else { editor.checkClip() } }
         .interactiveDismissDisabled()
     }
 
@@ -94,6 +105,7 @@ struct EditorView: View {
         ToolbarItemGroup(placement: .topBarLeading) {
             Button("Biblioteca", systemImage: "chevron.left") {
                 guard editor.close() else { return }
+                editor.matchName()
                 NotificationCenter.default.post(name: .libraryChanged, object: nil)
                 dismiss()
             }
@@ -102,26 +114,40 @@ struct EditorView: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             PlayControls(editor: editor)
-            Menu("Partes visíveis", systemImage: "rectangle.stack") {
-                Picker("Partes visíveis", selection: .init(get: { editor.visibleParts }, set: { editor.show($0) })) {
-                    Text("Grade completa").tag([Int]?.none)
-                    ForEach(editor.score.parts.indices, id: \.self) { i in Text(editor.score.parts[i].name).tag([Int]?.some([i])) }
+            Button("Ler", systemImage: "book") { reading = Reading(editor) }.named(wide)
+            Menu("Partes", systemImage: "rectangle.stack") {
+                Button("Grade completa", systemImage: "square.stack.3d.up") { editor.show(nil) }.disabled(editor.visibleParts == nil)
+                if editor.score.parts.count > 1 {
+                    Menu("Só uma", systemImage: "person") {
+                        ForEach(editor.score.parts.indices, id: \.self) { i in Button(editor.score.parts[i].name) { editor.show([i]) } }
+                    }
+                    Section("À vista") {
+                        ForEach(editor.score.parts.indices, id: \.self) { i in
+                            Toggle(editor.score.parts[i].name, isOn: .init(get: { editor.visibleParts?.contains(i) ?? true }, set: { _ in editor.toggle(part: i) }))
+                        }
+                    }
+                    // Fica aberto para marcar várias.
+                    .menuActionDismissBehavior(.disabled)
                 }
                 if editor.score.parts.contains(where: { $0.instrument.transposeSemitones % 12 != 0 }) {
                     Toggle("Em sons reais", isOn: .init(get: { editor.score.concert == true }, set: { on in editor.edit { $0.setConcert(on) } }))
                 }
             }
-            Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }
-            Button("Compasso", systemImage: "ruler") { sheet = .measure }
+            .named(wide)
+            Button("Instrumentos", systemImage: "slider.vertical.3") { sheet = .parts }.named(wide)
+            Button("Compasso", systemImage: "ruler") { sheet = .measure }.named(wide)
             Menu("Compartilhar", systemImage: "square.and.arrow.up") {
-                Button("PDF", systemImage: "doc.richtext") { exportPDF([editor.visibleParts]) }
+                Button("PDF", systemImage: "doc.richtext") { exportPDF([(editor.visibleParts.map { $0.map { editor.score.parts[$0].name }.joined(separator: ", ") }, [editor.visibleParts])]) }
                 if editor.score.parts.count > 1 {
-                    Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.indices.map { [$0] }) }
+                    // Numeradas, porque duas partes podem ter o mesmo nome.
+                    Button("PDF de cada parte", systemImage: "doc.on.doc") { exportPDF(editor.score.parts.enumerated().map { ("\($0 + 1) \($1.name)", [[$0]]) }) }
+                    Button("Todas as partes em um PDF", systemImage: "doc.append") { exportPDF([("partes", editor.score.parts.indices.map { [$0] })]) }
                 }
                 Button("MusicXML", systemImage: "music.note.list") { exportData("musicxml") { MusicXML.export($0) } }
                 Button("MIDI", systemImage: "pianokeys") { exportData("mid") { MIDIFile.export($0) } }
                 Button("Áudio WAV", systemImage: "waveform", action: exportAudio)
             }
+            .named(wide)
             Menu("Mais", systemImage: "ellipsis.circle") {
                 Section {
                     Button("Transpor partitura", systemImage: "arrow.up.arrow.down") { sheet = .transpose }
@@ -134,6 +160,7 @@ struct EditorView: View {
                     Button("Escrita à mão", systemImage: "scribble.variable") { sheet = .handwriting }
                 }
             }
+            .named(wide)
         }
     }
 
@@ -161,7 +188,7 @@ struct EditorView: View {
     // MARK: Exportação
 
     private func file(_ ext: String, part: String? = nil) -> URL {
-        let name = [editor.score.title, part].compactMap { $0.map(ProjectStore.clean) }.joined(separator: " - ")
+        let name = [editor.score.title.isEmpty ? editor.url.deletingPathExtension().lastPathComponent : editor.score.title, part].compactMap { $0.map(ProjectStore.clean) }.joined(separator: " - ")
         return URL.temporaryDirectory.appending(path: name).appendingPathExtension(ext)
     }
 
@@ -174,16 +201,15 @@ struct EditorView: View {
         } catch { editor.message = error.localizedDescription }
     }
 
-    private func exportPDF(_ sets: [[Int]?]) {
+    /// Um arquivo por item, com uma ou mais formações dentro.
+    private func exportPDF(_ files: [(name: String?, sets: [[Int]?])]) {
         editor.commitInk()
         do {
             export = ExportItem(
-                urls: try sets.enumerated().map { i, parts in
-                    // Numeradas, porque duas partes podem ter o mesmo nome.
-                    let name = parts.map { (sets.count > 1 ? "\(i + 1) " : "") + editor.score.parts[$0[0]].name }
-                    let url = file("pdf", part: name)
-                    // Parte avulsa sai sempre como o músico lê.
-                    try ScoreRenderer.pdf(parts?.count == 1 ? editor.score.transposed() : editor.score, parts: parts).write(to: url)
+                urls: try files.map { name, sets in
+                    // O sistema recusa nomes compridos, e uma orquestra passa do limite.
+                    let url = file("pdf", part: name.map { String($0.prefix(80)) })
+                    try ScoreRenderer.pdf(editor.score, sets: sets).write(to: url)
                     return url
                 })
         } catch { editor.message = error.localizedDescription }
@@ -246,9 +272,10 @@ private struct PlayControls: View {
         Menu("Reprodução", systemImage: "metronome") {
             Button("Tocar do cursor", systemImage: "play.square", action: editor.playFromCursor)
             if !editor.selection.isEmpty { Button("Tocar a seleção", systemImage: "selection.pin.in.out", action: editor.playSelection) }
-            Toggle("Repetir a seleção", isOn: .init(get: { player.loops }, set: { player.loops = $0 }))
+            Toggle("Repetir sem parar", isOn: .init(get: { player.loops }, set: { player.loops = $0 }))
             Toggle("Contagem antes de tocar", isOn: .init(get: { player.countsIn }, set: { player.countsIn = $0 }))
             Toggle("Tocar cifras", isOn: .init(get: { player.playsChords }, set: { player.playsChords = $0 }))
+            Toggle("Swing nas colcheias", isOn: .init(get: { editor.score.swing == true }, set: { on in editor.edit { $0.swing = on ? true : nil } }))
             Toggle("Metrônomo", isOn: .init(get: { player.metronome }, set: { player.metronome = $0 }))
             Picker("Velocidade", selection: .init(get: { player.rate }, set: { player.rate = $0 })) {
                 ForEach([0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5], id: \.self) { Text($0, format: .percent).tag($0) }
@@ -349,94 +376,126 @@ private struct NotationBar: View {
         (.staccatissimo, .staccatissimoAbove, "Staccatissimo"), (.upBow, .upBow, "Arco para cima"), (.downBow, .downBow, "Arco para baixo"),
     ]
 
+    private enum Group: String, CaseIterable { case expression = "Expressão", text = "Texto", edit = "Edição" }
+    /// Grupo aberto acima da barra.
+    @State private var group: Group?
+
     var body: some View {
         let events = editor.selectedEvents
         let active = !events.isEmpty
-        if active || editor.tool == .insert {
-            let duration = events.first?.duration ?? editor.insertDuration
-            let row = HStack(spacing: 2) {
-                ForEach(Self.values, id: \.0) { value, glyph, name in
-                    button(name, on: duration.value == value) { editor.setDuration(value) } label: { GlyphLabel(glyph: glyph) }
-                }
-                Menu {
-                    Button("Fusa") { editor.setDuration(.thirtySecond) }
-                    Button("Semifusa") { editor.setDuration(.sixtyFourth) }
-                } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
-                .accessibilityLabel("Figuras menores")
-                button("Ponto de aumento", on: duration.dots > 0) { editor.toggleDot() } label: {
-                    Text(duration.dots == 2 ? "••" : "•").font(.title2).frame(width: 34, height: 42)
-                }
-                if !active {
-                    button("Pausa", on: editor.insertRest) { editor.insertRest.toggle() } label: { GlyphLabel(glyph: .restQuarter) }
-                }
-                if active {
-                    separator
-                    ForEach([(-1, Glyph.flat, "Bemol"), (0, .natural, "Bequadro"), (1, .sharp, "Sustenido")], id: \.0) { alter, glyph, name in
-                        button(name, on: events.first?.notes.first?.pitch.alter == alter) { editor.setAccidental(alter) } label: { GlyphLabel(glyph: glyph) }
-                    }
-                    Menu {
-                        Button("Dobrado bemol") { editor.setAccidental(-2) }
-                        Button("Dobrado sustenido") { editor.setAccidental(2) }
-                        Divider()
-                        Button("Meio tom acima") { editor.transpose(1) }
-                        Button("Meio tom abaixo") { editor.transpose(-1) }
-                        Button("Oitava acima") { editor.transpose(12) }
-                        Button("Oitava abaixo") { editor.transpose(-12) }
-                    } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 36, height: 42) }
-                    .accessibilityLabel("Transpor")
-                    separator
-                    ForEach(Self.marks.prefix(5), id: \.0) { mark, glyph, name in
-                        button(name, on: events.first?.marks?.contains(mark) == true) { editor.toggle(mark) } label: { GlyphLabel(glyph: glyph) }
-                    }
-                    Menu {
-                        ForEach(Self.marks.dropFirst(5), id: \.0) { mark, _, name in Button(name) { editor.toggle(mark) } }
-                        Divider()
-                        Button("Apojatura…") { show(.grace) }.disabled(events.allSatisfy(\.isRest))
-                    } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
-                    .accessibilityLabel("Mais articulações e ornamentos")
-                    separator
-                    Menu {
-                        ForEach(Dynamic.allCases, id: \.self) { d in Button(d.rawValue) { editor.setDynamic(d) } }
-                        Button("Sem dinâmica", role: .destructive) { editor.setDynamic(nil) }
-                    } label: { GlyphLabel(glyph: .dynF) }
-                    .accessibilityLabel("Dinâmica")
-                    Menu("Linhas") {
-                        Button("Ligadura de valor", action: editor.toggleTie)
-                        Button("Ligadura de expressão", action: editor.toggleSlur)
-                        Button("Crescendo") { editor.toggleHairpin(true) }
-                        Button("Diminuendo") { editor.toggleHairpin(false) }
-                    }
-                    .frame(height: 42)
-                    .padding(.horizontal, 6)
-                    Menu("Quiáltera") { ForEach(2...9, id: \.self) { n in Button("\(n)") { editor.tuplet(n) } } }.frame(height: 42).padding(.horizontal, 6)
-                    Menu("Texto") {
-                        Button("Letra…") { show(.lyrics) }.disabled(events.allSatisfy(\.isRest))
-                        Button("Cifra…") { editText(.chord) }
-                        Button("Texto acima") { editText(.text) }
-                        Button("Expressão abaixo") { editText(.expression) }
-                    }
-                    .frame(height: 42)
-                    .padding(.horizontal, 6)
-                    separator
-                    icon("Copiar", "doc.on.doc", editor.copy)
-                    icon("Recortar", "scissors", editor.cut)
-                    icon("Apagar", "trash", editor.deleteSelection)
-                }
+        if active || editor.tool == .insert || (editor.tool == .select && editor.hasClip) {
+            VStack(spacing: 8) {
+                if active, let group { bar { drawer(group, events) } }
+                bar { main(events, active) }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            // Centrada quando cabe; em telas estreitas, rola para o lado.
-            ViewThatFits(in: .horizontal) {
-                row
-                ScrollView(.horizontal) { row }.scrollIndicators(.hidden).clipShape(.rect(cornerRadius: 18))
-            }
-            // Os menus ficam na mesma cor dos botões.
-            .tint(.primary)
-            .floatingBar()
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
     }
+
+    private func bar(@ViewBuilder _ content: () -> some View) -> some View {
+        let row = HStack(spacing: 2, content: content).padding(.horizontal, 10).padding(.vertical, 5)
+        // Centrada quando cabe; em telas estreitas, rola para o lado.
+        return ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal) { row }.scrollIndicators(.hidden).clipShape(.rect(cornerRadius: 18))
+        }
+        // Os menus ficam na mesma cor dos botões.
+        .tint(.primary)
+        .floatingBar()
+    }
+
+    @ViewBuilder private func main(_ events: [Event], _ active: Bool) -> some View {
+        if active || editor.tool == .insert {
+            let duration = events.first?.duration ?? editor.insertDuration
+            ForEach(Self.values, id: \.0) { value, glyph, name in
+                button(name, on: duration.value == value) { editor.setDuration(value) } label: { GlyphLabel(glyph: glyph) }
+            }
+            Menu {
+                Button("Fusa") { editor.setDuration(.thirtySecond) }
+                Button("Semifusa") { editor.setDuration(.sixtyFourth) }
+            } label: { Image(systemName: "chevron.down").frame(width: 24, height: 42) }
+            .accessibilityLabel("Figuras menores")
+            button("Ponto de aumento", on: duration.dots > 0) { editor.toggleDot() } label: {
+                Text(duration.dots == 2 ? "••" : "•").font(.title2).frame(width: 34, height: 42)
+            }
+            if !active {
+                button("Pausa", on: editor.insertRest) { editor.insertRest.toggle() } label: { GlyphLabel(glyph: .restQuarter) }
+            }
+            if active {
+                separator
+                ForEach([(-1, Glyph.flat, "Bemol"), (0, .natural, "Bequadro"), (1, .sharp, "Sustenido")], id: \.0) { alter, glyph, name in
+                    button(name, on: events.first?.notes.first?.pitch.alter == alter) { editor.setAccidental(alter) } label: { GlyphLabel(glyph: glyph) }
+                }
+            }
+        }
+        if active {
+            separator
+            ForEach(Group.allCases, id: \.self) { g in
+                button(g.rawValue, on: group == g) { group = group == g ? nil : g } label: { Text(g.rawValue).padding(.horizontal, 9).frame(height: 42) }
+            }
+            separator
+            icon("Copiar", "doc.on.doc", editor.copy)
+        }
+        if active || editor.tool == .select {
+            icon("Colar", "doc.on.clipboard", editor.paste).disabled(!editor.hasClip).opacity(editor.hasClip ? 1 : 0.35)
+        }
+        if active {
+            icon("Apagar", "trash", editor.deleteSelection)
+        } else if editor.tool == .select {
+            Button("Colar só as cifras", action: editor.pasteChords).frame(height: 42).padding(.horizontal, 6)
+        } else if Keyboard.shared.heard {
+            separator
+            Button("Pausa no cursor", action: editor.enterRest).frame(height: 42).padding(.horizontal, 6)
+        }
+    }
+
+    @ViewBuilder private func drawer(_ group: Group, _ events: [Event]) -> some View {
+        switch group {
+        case .expression:
+            ForEach(Self.marks, id: \.0) { mark, glyph, name in
+                button(name, on: events.first?.marks?.contains(mark) == true) { editor.toggle(mark) } label: { GlyphLabel(glyph: glyph) }
+            }
+            separator
+            Menu {
+                ForEach(Dynamic.allCases, id: \.self) { d in Button(d.rawValue) { editor.setDynamic(d) } }
+                Button("Sem dinâmica", role: .destructive) { editor.setDynamic(nil) }
+            } label: { GlyphLabel(glyph: .dynF) }
+            .accessibilityLabel("Dinâmica")
+            Menu("Linhas") {
+                Button("Ligadura de valor", action: editor.toggleTie)
+                Button("Ligadura de expressão", action: editor.toggleSlur)
+                Button("Crescendo") { editor.toggleHairpin(true) }
+                Button("Diminuendo") { editor.toggleHairpin(false) }
+            }
+            .frame(height: 42)
+            .padding(.horizontal, 6)
+            word("Apojatura…") { show(.grace) }.disabled(events.allSatisfy(\.isRest))
+        case .text:
+            word("Letra…") { show(.lyrics) }.disabled(events.allSatisfy(\.isRest))
+            word("Cifra…") { editText(.chord) }
+            word("Texto acima") { editText(.text) }
+            word("Expressão abaixo") { editText(.expression) }
+        case .edit:
+            word("½ tom acima") { editor.transpose(1) }.accessibilityLabel("Meio tom acima")
+            word("½ tom abaixo") { editor.transpose(-1) }.accessibilityLabel("Meio tom abaixo")
+            word("8ª acima") { editor.transpose(12) }.accessibilityLabel("Oitava acima")
+            word("8ª abaixo") { editor.transpose(-12) }.accessibilityLabel("Oitava abaixo")
+            separator
+            Menu("Quiáltera") { ForEach(2...9, id: \.self) { n in Button("\(n)") { editor.tuplet(n) } } }.frame(height: 42).padding(.horizontal, 6)
+            Menu("Dobrados") {
+                Button("Dobrado bemol") { editor.setAccidental(-2) }
+                Button("Dobrado sustenido") { editor.setAccidental(2) }
+            }
+            .frame(height: 42)
+            .padding(.horizontal, 6)
+            separator
+            icon("Recortar", "scissors", editor.cut)
+            word("Colar só as cifras", editor.pasteChords).disabled(!editor.hasClip)
+        }
+    }
+
+    private func word(_ name: String, _ action: @escaping () -> Void) -> some View { Button(name, action: action).frame(height: 42).padding(.horizontal, 9) }
 
     private var separator: some View { Divider().frame(height: 28).padding(.horizontal, 6) }
 
@@ -452,4 +511,19 @@ private struct NotationBar: View {
             .accessibilityLabel(name)
             .accessibilityAddTraits(on ? .isSelected : [])
     }
+}
+
+/// Ícone com o nome embaixo, para os botões da barra de cima.
+private struct NamedIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 2) {
+            configuration.icon.font(.system(size: 17)).frame(height: 20).accessibilityHidden(true)
+            configuration.title.font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize()
+        }
+        .padding(.horizontal, 2)
+    }
+}
+
+extension View {
+    @ViewBuilder fileprivate func named(_ on: Bool) -> some View { if on { labelStyle(NamedIcon()) } else { labelStyle(.iconOnly) } }
 }

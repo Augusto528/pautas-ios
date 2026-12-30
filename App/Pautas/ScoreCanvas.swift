@@ -38,6 +38,7 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
     private let canvas = PKCanvasView()
     private let playheadView = UIView()
     private let cursorView = UIView()
+    private let cursorHead = UIView()
     private let marquee = UIView()
     private let more = UIButton(type: .system)
     private var pages: [Int: PageView] = [:]
@@ -79,7 +80,12 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         playheadView.backgroundColor = UIColor(named: "Latao")
         playheadView.layer.cornerRadius = 1.2
         playheadView.isHidden = true
-        cursorView.backgroundColor = UIColor(named: "Selecao")?.withAlphaComponent(0.35)
+        cursorView.backgroundColor = UIColor(named: "Latao")
+        cursorView.layer.cornerRadius = 1.5
+        cursorHead.backgroundColor = UIColor(named: "Latao")
+        cursorHead.layer.cornerRadius = 4.5
+        cursorHead.frame = CGRect(x: -3, y: -6, width: 9, height: 9)
+        cursorView.addSubview(cursorHead)
         marquee.backgroundColor = UIColor(named: "Selecao")?.withAlphaComponent(0.12)
         marquee.layer.borderWidth = 1
         marquee.isHidden = true
@@ -178,12 +184,12 @@ final class ScoreCanvasView: UIView, UIScrollViewDelegate, PKCanvasViewDelegate,
         {
             let f = pageFrame(page)
             cursorView.isHidden = false
-            cursorView.frame = CGRect(x: f.minX + box.x(at: cursor.tick) - layout.space * 0.6, y: f.minY + staff.top - layout.space, width: 1.2, height: 6 * layout.space)
+            cursorView.frame = CGRect(x: f.minX + box.x(at: cursor.tick) - layout.space * 0.6, y: f.minY + staff.top - layout.space, width: 3, height: 6 * layout.space)
         }
     }
 
     private func configure(_ view: PageView, _ i: Int) {
-        view.set(page: layout.pages[i], space: layout.space, selection: selection, step: selectedStep, ink: ink[i] ?? [])
+        view.set(page: layout.pages[i], space: layout.space, selection: selection, step: selectedStep, ink: ink[i] ?? [], marks: layout.scribbles(page: i, score: editor.score))
     }
 
     /// Só existem vistas para as páginas próximas da área visível.
@@ -439,11 +445,12 @@ enum Ink {
     }
 }
 
-private final class PageView: UIView {
+final class PageView: UIView {
     private var page = PageLayout()
     private var space: CGFloat = 5
     private var highlight = ScoreRenderer.Highlight()
     private var ink: [InkStroke] = []
+    private var marks: [(measure: Int, mark: Scribble, points: [CGPoint])] = []
 
     init() {
         super.init(frame: .zero)
@@ -459,7 +466,8 @@ private final class PageView: UIView {
     }
     required init?(coder: NSCoder) { fatalError("não usado") }
 
-    func set(page: PageLayout, space: CGFloat, selection: Set<UUID>, step: Int?, ink: [InkStroke]) {
+    func set(page: PageLayout, space: CGFloat, selection: Set<UUID> = [], step: Int? = nil, ink: [InkStroke] = [], marks: [(measure: Int, mark: Scribble, points: [CGPoint])]) {
+        self.marks = marks
         self.page = page
         self.space = space
         highlight = ScoreRenderer.Highlight(events: selection, step: step)
@@ -477,6 +485,7 @@ private final class PageView: UIView {
             }
         }
         ScoreRenderer.draw(page, space: space, in: ctx, highlight: highlight)
+        ScoreRenderer.draw(marks, space: space, in: ctx)
         ctx.setStrokeColor(UIColor.systemOrange.cgColor)
         ctx.setLineWidth(1.4)
         ctx.setLineCap(.round)

@@ -578,6 +578,7 @@ extension Score {
             return starts[l.measure] + voice[..<l.index].reduce(0) { $0 + $1.ticks }
         }
         let origin = ls.map(onset).min() ?? 0
+        let end = ls.map { onset($0) + self[$0].ticks }.max() ?? 0
         let groups = Dictionary(grouping: ls) { [staffIndex(part: $0.part, staff: $0.staff) - firstPart, $0.voice] }
         let lanes = groups.map { key, group -> Clip.Lane in
             var t = origin
@@ -586,24 +587,22 @@ extension Score {
                 events += Event.rests(onset(l) - t) + [self[l]]
                 t = onset(l) + self[l].ticks
             }
-            // As cifras sobre as notas copiadas vão junto, contadas do começo do trecho.
-            let chords = group.flatMap { l -> [ChordMark] in
-                let own = onset(l)..<onset(l) + self[l].ticks
-                return (parts[l.part].staves[l.staff][l.measure].chords ?? []).filter { own.contains(starts[l.measure] + $0.tick) }
-                    .map { ChordMark(tick: starts[l.measure] + $0.tick - origin, text: $0.text) }
+            // As cifras do trecho vão junto, contadas do começo dele, também as de compassos vazios no meio.
+            let place = group[0]
+            let chords = measures.indices.flatMap { m in
+                (parts[place.part].staves[place.staff][m].chords ?? []).filter { (origin..<end).contains(starts[m] + $0.tick) }.map { ChordMark(tick: starts[m] + $0.tick - origin, text: $0.text) }
             }
-            return Clip.Lane(staff: key[0], voice: key[1], events: events, chords: chords)
+            let t10n = transposition(part: place.part)
+            return Clip.Lane(staff: key[0], voice: key[1], events: events, chords: chords, written: parts[place.part].instrument.isPercussion ? nil : [t10n.steps, t10n.semitones])
         }
-        return Clip(lanes: lanes)
+        return Clip(lanes: lanes, ticks: end - origin)
     }
 
     /// Cola sobre o conteúdo existente. Devolve os ids novos, para seleção.
     @discardableResult
     public mutating func paste(_ clip: Clip, part: Int, staff: Int, measure: Int, offset: Int) -> Set<UUID> {
-        let base = staffIndex(part: part, staff: staff)
-        let slots = parts.indices.flatMap { p in parts[p].staves.indices.map { (p, $0) } }
         var fresh = Set<UUID>()
-        for lane in clip.lanes where base + lane.staff < slots.count {
+        for (p, s, lane) in landing(clip, part: part, staff: staff) {
             let ids = Dictionary(lane.events.map { ($0.id, UUID()) }, uniquingKeysWith: { a, _ in a })
             var tuplets: [UUID: UUID] = [:]
             let events = lane.events.map { e -> Event in
@@ -618,17 +617,76 @@ extension Score {
                 fresh.insert(e.id)
                 return e
             }
-            let (p, s) = slots[base + lane.staff]
             overwrite(part: p, staff: s, voice: lane.voice, measure: measure, offset: offset, with: events)
-            for c in lane.chords ?? [] {
-                var m = measure
-                var tick = offset + c.tick
-                while m < measures.count, tick >= capacity(at: m) { (m, tick) = (m + 1, tick - capacity(at: m)) }
-                if m < measures.count { setChord(c.text, part: p, staff: s, measure: m, tick: tick) }
-            }
+            place(lane.chords ?? [], part: p, staff: s, measure: measure, offset: offset)
         }
         dropBrokenTies()
         return fresh
+    }
+
+    /// Cola só as cifras do trecho, no lugar das que houver ali. As notas não mudam. Falso quando o trecho não tem cifras.
+    @discardableResult
+    public mutating func pasteChords(_ clip: Clip, part: Int, staff: Int, measure: Int, offset: Int) -> Bool {
+        guard clip.lanes.contains(where: { $0.chords?.isEmpty == false }) else { return false }
+        for (p, s, lane) in landing(clip, part: part, staff: staff) where lane.chords?.isEmpty == false {
+            var start = -offset
+            for m in measure..<measures.count {
+                let old = (parts[p].staves[s][m].chords ?? []).filter { !(0..<(clip.ticks ?? 0)).contains(start + $0.tick) }
+                parts[p].staves[s][m].chords = old.isEmpty ? nil : old
+                start += capacity(at: m)
+            }
+            place(lane.chords!, part: p, staff: s, measure: measure, offset: offset)
+        }
+        return true
+    }
+
+    private mutating func place(_ chords: [ChordMark], part: Int, staff: Int, measure: Int, offset: Int) {
+        for c in chords {
+            var m = measure
+            var tick = offset + c.tick
+            while m < measures.count, tick >= capacity(at: m) { (m, tick) = (m + 1, tick - capacity(at: m)) }
+            if m < measures.count { setChord(c.text, part: part, staff: staff, measure: m, tick: tick) }
+        }
+    }
+
+    /// Em que pauta cada faixa cai, já reescrita para a transposição do instrumento de lá.
+    private func landing(_ clip: Clip, part: Int, staff: Int) -> [(part: Int, staff: Int, lane: Clip.Lane)] {
+        let base = staffIndex(part: part, staff: staff)
+        let slots = parts.indices.flatMap { p in parts[p].staves.indices.map { (p, $0) } }
+        return clip.lanes.filter { base + $0.staff < slots.count }.map { lane in
+            var lane = lane
+            let (p, s) = slots[base + lane.staff]
+            let to = transposition(part: p)
+            if let from = lane.written, from.count == 2, !parts[p].instrument.isPercussion, from != [to.steps, to.semitones] {
+                let (steps, semitones) = (from[0] - to.steps, from[1] - to.semitones)
+                for i in lane.events.indices { lane.events[i].transpose(steps: steps, semitones: semitones) }
+                var m = StaffMeasure()
+                m.chords = lane.chords
+                m.transposeChords(steps: steps, semitones: semitones)
+                lane.chords = m.chords
+            }
+            return (p, s, lane)
+        }
+    }
+
+    // MARK: Teclado
+
+    /// Escreve no lugar pedido o que foi tocado num teclado MIDI, ou uma pausa. Devolve onde entra a próxima figura.
+    public mutating func enter(_ midi: Set<Int>, _ duration: Duration, part: Int, staff: Int, voice: Int, measure: Int, tick: Int) -> (measure: Int, tick: Int) {
+        let instrument = parts[part].instrument
+        let key = writtenKey(part: part, measure: measure)
+        let shift = transposition(part: part).semitones
+        var event = Event(duration, pitches: midi.sorted().map { instrument.isPercussion ? Pitch(step: Instrument.drumStep($0)) : Pitch.spelled(midi: $0 - shift, key: key) })
+        event.separateHeads()
+        overwrite(part: part, staff: staff, voice: voice, measure: measure, offset: tick, with: [event])
+        dropBrokenTies()
+        var (m, t) = (measure, tick + duration.ticks)
+        while t >= capacity(at: m) {
+            t -= capacity(at: m)
+            m += 1
+            if m == measures.count { appendMeasures(1) }
+        }
+        return (m, t)
     }
 
     private func staffIndex(part: Int, staff: Int) -> Int {
@@ -642,8 +700,11 @@ public struct Clip: Codable, Sendable {
         public var voice: Int
         public var events: [Event]
         var chords: [ChordMark]?
+        /// Transposição de onde foi copiado: graus e semitons. Nulo na percussão.
+        var written: [Int]?
     }
     public var lanes: [Lane]
+    var ticks: Int?
 }
 
 extension Event {

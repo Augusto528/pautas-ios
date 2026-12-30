@@ -11,7 +11,7 @@ final class Player {
     var rate: Double = 1 { didSet { sequencer?.rate = Float(rate) } }
     var metronome = false { didSet { click?.volume = metronome ? 1 : 0 } }
     var countsIn = UserDefaults.standard.bool(forKey: "contagem") { didSet { UserDefaults.standard.set(countsIn, forKey: "contagem") } }
-    /// Repete o trecho selecionado até parar.
+    /// Repete o trecho, ou a música inteira, até parar.
     var loops = false
     var playsChords = UserDefaults.standard.object(forKey: "tocarCifras") as? Bool ?? true {
         didSet {
@@ -141,6 +141,7 @@ final class Player {
         if !metronome, now > excerpt.start - ticksPerQuarter / 8 { click?.volume = 0 }
         let e = excerpt
         if e.partial, loops, now >= e.end { return play(score, from: e.start, to: e.end, countIn: false) }
+        if loops, now >= e.end { return play(score, countIn: false) }
         // Uma semínima a mais deixa a última nota soar.
         guard now >= e.end + ticksPerQuarter else { return }
         rewind()

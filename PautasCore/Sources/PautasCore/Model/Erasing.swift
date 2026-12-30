@@ -99,6 +99,7 @@ extension Score {
         measures[m].length = left + right == time(at: m).ticks ? nil : left + right
         measures[m].barline = measures[next].barline
         measures[m].repeatEnd = measures[next].repeatEnd
+        if let moved = measures[next].scribbles { measures[m].scribbles = (measures[m].scribbles ?? []) + moved }
         for p in parts.indices {
             for s in parts[p].staves.indices {
                 let moved = parts[p].staves[s][next]

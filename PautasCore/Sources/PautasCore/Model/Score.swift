@@ -200,6 +200,8 @@ public struct MeasureInfo: Codable, Hashable, Sendable {
     public var length: Int?
     /// Largura que a pessoa acrescentou ao compasso, em espaços de pauta.
     public var extraSpace: Double?
+    /// Anotações à mão.
+    public var scribbles: [Scribble]?
 
     public init() {}
 
@@ -258,6 +260,8 @@ public struct Score: Codable, Hashable, Sendable {
     public var staffSpace: Double?
     /// Verdadeiro quando as notas estão guardadas em sons reais, e não como o instrumento lê.
     public var concert: Bool?
+    /// Colcheias tocadas com balanço: a primeira longa, a segunda curta.
+    public var swing: Bool?
 
     public init(
         title: String, composer: String = "", instruments: [Instrument], measureCount: Int = 32,
